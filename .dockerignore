@@ -1,0 +1,10 @@
+# Lista de permissão: tudo fica fora do contexto do build, menos o que a imagem usa.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+
+# Mesmo dentro das pastas liberadas
+**/__pycache__
+**/*.py[oc]
