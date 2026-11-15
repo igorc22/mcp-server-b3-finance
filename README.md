@@ -1,19 +1,20 @@
 # MCP Server: B3 Finance
 
-Servidor MCP (Model Context Protocol) que entrega dados da B3 e do Banco Central para qualquer cliente compatível com MCP, como o Claude Desktop, o Cursor ou um agente seu: cotação, múltiplos, histórico de preços, SELIC, CDI, IPCA, PTAX, sinais de anomalia e notícias. É a versão em servidor das tools do [pipeline de inteligência financeira](../pipeline-inteligencia-financeira-b3), para outros agentes usarem as mesmas ferramentas sem passar pelo grafo.
+Servidor MCP (Model Context Protocol) que entrega dados da B3 e do Banco Central para qualquer cliente compatível com MCP, como o Claude Desktop, o Cursor ou um agente seu: cotação, múltiplos, histórico de preços, lucro trimestral, Piotroski, métricas de risco, SELIC, CDI, IPCA, PTAX, sinais de anomalia e notícias. É a versão em servidor das tools do [pipeline de inteligência financeira](../pipeline-inteligencia-financeira-b3), para outros agentes usarem as mesmas ferramentas sem passar pelo grafo.
 
-Hoje o servidor roda só por stdio e tem 6 tools. Está no começo: o que ainda falta está em [Próximos passos](#próximos-passos).
+O servidor tem 9 tools e fala por HTTP (`streamable-http`), com o stdio como alternativa. Ele também é publicado no gateway LiteLLM (ver [Pelo LiteLLM](#pelo-litellm)). O que ainda falta está em [Próximos passos](#próximos-passos).
 
 ## O que ele faz
 
-Cada tool devolve um dicionário (ou uma lista deles) já validado por modelos Pydantic, e os dados vêm de quatro lugares:
+Cada tool devolve um dicionário (ou uma lista deles) validado por modelos Pydantic. Por área:
 
-- **Mercado:** cotação, 52 semanas e volume pela Brapi, com o yfinance de reserva se a Brapi não responde ou não tem o ticker. Múltiplos (P/L, P/VP, ROE, DY, LPA, EV/EBITDA) e histórico de preços pelo yfinance.
-- **Reconciliação:** se o LPA devolvido não bate com o P/L (preço dividido pelo LPA diverge mais de 10% do P/L), o serviço descarta o LPA em vez de entregar dois números que se contradizem.
-- **Macro:** SELIC, CDI, IPCA de 12 meses e dólar PTAX direto da API SGS do Banco Central, sem chave.
-- **Notícias:** Tavily primeiro e NewsAPI de reserva. Sem nenhuma das duas chaves, a tool devolve lista vazia.
+- Mercado: cotação, 52 semanas e volume pela Brapi, com o yfinance de reserva se a Brapi não responde ou não tem o ticker. Múltiplos (P/L, P/VP, ROE, DY, LPA, EV/EBITDA) e histórico de preços pelo yfinance.
+- Reconciliação: se o preço dividido pelo LPA diverge mais de 10% do P/L, o serviço descarta o LPA, para não entregar dois números que se contradizem.
+- Balanços: lucro líquido e receita por trimestre, e a nota Piotroski calculada sobre os demonstrativos anuais, ambos pelo yfinance.
+- Risco: Sharpe, Sortino, drawdown máximo, VaR 95% diário, beta e alpha no último ano, contra o IBOV, com a Selic do Banco Central como taxa livre de risco.
+- Macro e notícias: SELIC, CDI, IPCA de 12 meses e dólar PTAX direto da API SGS do Banco Central, sem chave. Notícias pela Tavily, com a NewsAPI de reserva.
 
-A detecção de anomalia hoje olha para três coisas: variação do dia de 5% ou mais (média até 10%, alta a partir daí), P/L negativo (alta) e ROE negativo (média). Ela devolve a descrição, a severidade e as métricas avaliadas.
+A detecção de anomalia junta seis regras com limites fixos no código: variação do dia de 5% ou mais (média até 10%, alta a partir daí), P/L negativo (alta), ROE negativo (média), prejuízo no último trimestre (alta), queda de mais de 30% no lucro do trimestre contra o mesmo do ano anterior (média) e Piotroski de 0 a 3 com os nove critérios avaliados (média). O resultado traz a descrição, a severidade, os sinais que dispararam, as métricas avaliadas e os avisos.
 
 ## Ferramentas
 
@@ -22,29 +23,76 @@ A detecção de anomalia hoje olha para três coisas: variação do dia de 5% ou
 | `get_stock_quote` | Cotação atual, variação no dia, faixa de 52 semanas e volume. | Brapi, com yfinance de reserva |
 | `get_fundamental_data` | P/L, P/VP, ROE, DY, LPA, EV/EBITDA, margem líquida e dívida líquida/EBITDA. | yfinance |
 | `get_historical_prices` | Fechamento e volume diários. Períodos: `5d`, `1mo`, `3mo`, `6mo`, `1y`, `2y`, `5y`. | yfinance |
-| `get_economic_indicators` | SELIC, CDI, IPCA 12m e PTAX, todos ou só o que você pedir em `indicador`. | Banco Central (SGS) |
-| `detect_stock_anomalies` | Se há anomalia, a descrição e a severidade (`baixa`, `media` ou `alta`). | Cálculo local |
-| `search_financial_news` | Título, resumo, URL, fonte e data das notícias sobre um ticker ou tema. | Tavily, NewsAPI de reserva |
+| `get_quarterly_history` | Lucro líquido e receita por trimestre, do mais recente ao mais antigo, com a `moeda`. | yfinance |
+| `get_piotroski_score` | Nota de 0 a 9 pelos nove critérios de lucro, caixa, dívida, liquidez, diluição e margem bruta, com os critérios avaliados. | yfinance |
+| `get_economic_indicators` | SELIC, CDI, IPCA 12m e PTAX, todos ou só o que você pedir em `indicador`. Devolve `dados` e `avisos`. | Banco Central (SGS) |
+| `get_risk_metrics` | Sharpe, Sortino, drawdown máximo, VaR 95% diário, beta e alpha no último ano. Devolve `dados` e `avisos`. | yfinance (IBOV, `^BVSP`) e Banco Central (Selic) |
+| `detect_stock_anomalies` | Se há anomalia, a severidade (`baixa`, `media` ou `alta`), os `sinais` que dispararam, as `metricas_avaliadas` e os `avisos`. | Cálculo local, com yfinance |
+| `search_financial_news` | Título, resumo, URL, fonte e data das notícias sobre um ticker ou tema. Devolve `dados` e `avisos`. | Tavily, NewsAPI de reserva |
 
 Os tickers aceitam o código com ou sem `.SA` (`VALE3`, `TAEE11.SA`).
+
+A dívida líquida/EBITDA é uma aproximação: a dívida total menos o caixa, dividida pelo EBITDA, com os três valores vindos do `info` do yfinance. Vem `null` quando falta algum dos campos, quando o EBITDA é zero ou negativo, e para empresas do setor Financial Services, como bancos e seguradoras, cuja dívida faz parte da operação.
+
+## Formato das respostas: `dados` e `avisos`
+
+As tools de macro, notícias e risco devolvem um objeto com duas partes: `dados`, com o que respondeu, e `avisos`, com o que ficou de fora. Um aviso tem estes campos:
+
+| Campo | O que traz |
+|---|---|
+| `fonte` | Quem falhou, como `Banco Central (SGS)`, `Tavily`, `NewsAPI` ou `yfinance` |
+| `causa` | O motivo, da mesma lista da tabela de erros (`timeout`, `autenticacao` etc.) |
+| `retryable` | Se vale tentar de novo |
+| `detalhe` | O que faltou, quando dá para dizer. Em `get_economic_indicators`, no BCB, é o nome da série (`SELIC`, `IPCA_12M`). `null` quando não se aplica |
+
+Quando aparecem os avisos:
+
+- `get_economic_indicators`, sem `indicador`: uma série que falha vira aviso, e as outras saem em `dados`. Com `indicador`, a falha vira erro, porque não há outra série para completar a resposta.
+- `search_financial_news`: uma fonte que falha vira aviso, se a outra responde. Se nenhuma responde, a tool dá erro.
+- `get_risk_metrics`: se a Selic não vem, o aviso aponta a fonte (Banco Central) e a causa, e Sharpe, Sortino e alpha ficam `null`. Os outros campos saem normalmente.
+- `detect_stock_anomalies`: traz o campo `avisos` no próprio resultado, com as fontes de lucro trimestral e de Piotroski que falharam. As regras que dependiam delas ficam de fora. Falha na cotação ou nos múltiplos continua sendo erro.
 
 ## Como rodar
 
 ```bash
 uv sync
 cp .env.example .env    # e preencha as chaves que for usar
-uv run mcp-server-b3    # sobe o servidor por stdio
+uv run mcp-server-b3    # HTTP em http://127.0.0.1:8000/mcp
 ```
 
-Ou direto pelo Python:
+Ou direto pelo Python: `uv run python -m mcp_server_b3.server`.
 
-```bash
-uv run python -m mcp_server_b3.server
-```
+O endpoint do MCP é `/mcp`, e `/health` responde `{"status": "ok"}` para healthcheck. O servidor escuta por padrão em `127.0.0.1:8000`, e `MCP_SERVER_HOST` e `MCP_SERVER_PORT` mudam isso.
+
+O servidor HTTP não tem autenticação. `MCP_SERVER_HOST=0.0.0.0` só faz sentido atrás de um proxy (o LiteLLM cumpre esse papel) ou de uma rede que você controla, porque quem alcançar a porta gasta a sua cota de Brapi, Tavily e NewsAPI.
+
+Para ver o servidor funcionando com um cliente MCP de verdade, o notebook `notebooks/01_testando_o_mcp.ipynb` sobe o servidor, chama as nove tools e mostra os erros e os avisos. Ele conversa por stdio e liga esse transporte sozinho. Usa um grupo de dependências próprio: `uv sync --group notebooks`.
 
 ### Conectando a um cliente MCP
 
-No Claude Desktop, Cursor ou outro cliente, adicione o servidor ao arquivo de configuração (no Claude Desktop, o `claude_desktop_config.json`):
+Com o servidor no ar, um cliente que aceita servidor remoto, como o Cursor, só precisa da URL:
+
+```json
+{
+  "mcpServers": {
+    "b3-finance": { "url": "http://localhost:8000/mcp" }
+  }
+}
+```
+
+### Pelo LiteLLM
+
+O servidor está registrado no AI Gateway do LiteLLM com o nome `b3_finance`, e os agentes pedem as tools ao gateway em vez de falar direto com este processo. Chave de acesso, orçamento e grupos de acesso ficam por conta do LiteLLM, o que ajuda a compensar o HTTP sem autenticação: só o gateway precisa alcançar a porta.
+
+Para registrar, abra *MCP Servers* no painel, clique em *Add New MCP Server*, dê o nome `b3_finance`, escolha o transporte HTTP e informe a URL `http://<host>:8000/mcp`. Se o LiteLLM roda num container, `localhost` aponta para o próprio container, então use o endereço em que o servidor está acessível para ele.
+
+![Aba MCP Tools do servidor b3_finance no LiteLLM, listando as 9 tools](docs/imagens/litellm-mcp-tools.png)
+
+A aba *MCP Tools* mostra as 9 tools. A descrição de cada uma é a docstring da função, então é ela que o modelo lê para decidir qual chamar.
+
+### Por stdio
+
+Alguns clientes só abrem servidor local por comando, como o Claude Desktop (no `claude_desktop_config.json`). Para eles, ligue o stdio com `MCP_TRANSPORT=stdio`, e o cliente inicia o processo sem porta aberta:
 
 ```json
 {
@@ -53,6 +101,7 @@ No Claude Desktop, Cursor ou outro cliente, adicione o servidor ao arquivo de co
       "command": "uv",
       "args": ["--directory", "/caminho/absoluto/para/mcp-server-b3-finance", "run", "mcp-server-b3"],
       "env": {
+        "MCP_TRANSPORT": "stdio",
         "BRAPI_TOKEN": "seu_token_aqui"
       }
     }
@@ -60,38 +109,97 @@ No Claude Desktop, Cursor ou outro cliente, adicione o servidor ao arquivo de co
 }
 ```
 
-## Chaves de API
+Por stdio o servidor nunca escreve nada em stdout além do protocolo, e os logs vão para o stderr. Outra saída para o Claude Desktop é manter o HTTP e usar uma ponte como o `mcp-remote` apontando para a URL.
+
+### Pelo Docker
+
+A imagem usa o mesmo desenho do pipeline: um estágio monta o `.venv` com o `uv` a partir do `uv.lock`, e o estágio final leva só o `.venv` e o `src/`, com um usuário sem privilégio. As chaves vêm do `.env` na hora de rodar e nunca entram na imagem. O `docker-compose.yml` publica a porta só no localhost:
+
+```bash
+docker compose up --build -d     # http://localhost:8000/mcp
+docker compose logs -f           # logs JSON do servidor
+docker compose down
+```
+
+O container tem `HEALTHCHECK` no `/health`. Sem o compose, `docker build -t mcp-server-b3 .` e `docker run --rm -p 127.0.0.1:8000:8000 --env-file .env mcp-server-b3` fazem o mesmo.
+
+Para usar o container por stdio, force o transporte e abra o stdin (`-i`, e nunca `-t`, porque o terminal corromperia o protocolo):
+
+```json
+{
+  "mcpServers": {
+    "b3-finance": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "--env-file", "/caminho/absoluto/.env", "-e", "MCP_TRANSPORT=stdio", "mcp-server-b3"]
+    }
+  }
+}
+```
+
+## Variáveis de ambiente
 
 | Variável | Onde conseguir | Precisa? |
 |---|---|---|
-| `BRAPI_TOKEN` | [brapi.dev](https://brapi.dev), token no [painel](https://brapi.dev/dashboard), plano gratuito | Recomendada. Sem ela, a cotação vem do yfinance |
-| `TAVILY_API_KEY` | [app.tavily.com](https://app.tavily.com), em **API Keys** | Para notícias. Se faltar, tenta a NewsAPI |
+| `BRAPI_TOKEN` (ou `BRAPI_API_KEY`) | [brapi.dev](https://brapi.dev), token no [painel](https://brapi.dev/dashboard), plano gratuito | Recomendada. Sem ela, a cotação vem do yfinance |
+| `TAVILY_API_KEY` | [app.tavily.com](https://app.tavily.com), em "API Keys" | Para notícias. Se faltar, tenta a NewsAPI |
 | `NEWS_API_KEY` | [newsapi.org/register](https://newsapi.org/register), plano gratuito | Para notícias, como reserva da Tavily |
+| `LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` ou `ERROR`. Os logs saem em JSON no stderr | Não. O padrão é `INFO` |
+| `MCP_TRANSPORT` | `streamable-http` ou `stdio` | Não. O padrão é `streamable-http` |
+| `MCP_SERVER_HOST` e `MCP_SERVER_PORT` | Onde o HTTP escuta. Só valem com `streamable-http` | Não. Os padrões são `127.0.0.1` e `8000` |
+
+Se as duas variáveis da Brapi existirem, vale `BRAPI_TOKEN`.
 
 O Banco Central e o yfinance não pedem chave. Sem nenhuma chave, só as notícias ficam de fora.
+
+## Erros e logs
+
+Quando uma tool falha, o cliente recebe `is_error` com uma frase em português. Essa frase diz se vale tentar de novo: "Vale tentar de novo." ou "Tentar de novo não adianta.". Falha de fonte traz a frase. Parâmetro inválido, ticker inexistente e dados insuficientes trazem só o motivo, sem a frase, e não geram linha de log.
+
+Cada falha de fonte gera uma linha JSON no stderr. O stdout fica reservado ao protocolo MCP, por isso o log não vai para lá. Este é um exemplo real, de um token inválido na Brapi ao consultar o WEGE3, com o horário omitido:
+
+```json
+{"ts": "...", "nivel": "ERROR", "evento": "erro", "tipo_erro": "fonte_indisponivel", "retryable": false, "causa": "autenticacao", "fonte": "Brapi", "operacao": "buscar_cotacao", "tipo_original": "AuthenticationError", "ticker": "WEGE3"}
+```
+
+O nível é `WARNING` quando `retryable` é `true` e `ERROR` quando é `false`. O servidor não repete chamadas sozinho. No log, o campo `retryable` serve a quem opera o servidor. Ao cliente, ele chega só dentro de `avisos`, nas tools que devolvem avisos: nas falhas que viram erro, o cliente recebe a frase, e não o campo.
+
+O `tipo_original` traz o nome da classe de exceção que a biblioteca levantou (`AuthenticationError`, no exemplo). A mensagem da exceção não entra no log, porque pode trazer uma URL ou uma chave.
+
+| `causa` | `retryable` | Quando acontece |
+|---|---|---|
+| `autenticacao` | `false` | HTTP 401 ou 403, token ou chave recusados. Também a chave inválida da Tavily (`InvalidAPIKeyError`) e da NewsAPI (`apiKeyInvalid`) |
+| `limite_de_taxa` | `true` | HTTP 429, o `rateLimited` da NewsAPI, ou exceção com "ratelimit" no nome |
+| `http_5xx` | `true` | HTTP 500 ou acima |
+| `requisicao_invalida` | `false` | Outros erros 4xx. Na cotação, nos indicadores, nos trimestres, nos demonstrativos e no histórico, o 404 vira ausência de dado |
+| `timeout` | `true` | Exceção com "timeout" no nome |
+| `conexao` | `true` | Exceção com "connection", "connect", "dns" ou "gaierror" no nome, incluindo erro de DNS |
+| `resposta_invalida` | `false` | `ValueError`, `KeyError` ou `TypeError`: a fonte pode ter mudado o formato |
+| `resposta_vazia` | `true` | O benchmark `^BVSP` veio sem fechamento. Só em `get_risk_metrics`: é falha da fonte, não ausência de dado |
+| `desconhecido` | `false` | Qualquer outra exceção |
+| `sem_configuracao` | `false` | Nenhuma chave de notícias no `.env` |
 
 ## Testes
 
 ```bash
-uv run pytest    # 3 testes, só da formatação
+uv run pytest -q
 ```
 
-Por enquanto só o `core/formatting.py` tem teste. Clients, services e tools ainda não têm.
+A suíte cobre clients, services, tools, logs, cálculos, anomalias, Piotroski, risco, o servidor e a estrutura do notebook. A rede externa fica bloqueada pelo `pytest-socket`, com `--allow-hosts=127.0.0.1,::1` no `pyproject.toml`, e nenhum teste chama API real. O `tests/conftest.py` impede que o `.env` real entre nos testes. Não use `--disable-socket`: ele quebra o event loop do asyncio no Windows.
 
 ## Limitações conhecidas
 
-- A detecção de anomalia é só um primeiro corte, com limites fixos no código. Ela não olha lucro trimestral nem Piotroski, que o pipeline usa.
+- As anomalias usam limites fixos no código, sem ajuste por setor. Cada regra só acusa quando o dado de que ela precisa existe.
 - Os múltiplos vêm só do yfinance, que às vezes se contradiz e demora a publicar os trimestres. O corte do LPA reduz o problema, mas não o resolve.
-- Os clients engolem qualquer erro e devolvem `None` ou lista vazia. Uma chave errada e uma API fora do ar se parecem com "não achei".
+- Os trimestres vêm do yfinance, que pode deixar um trimestre de fora ou demorar a publicar o mais recente. Um trimestre pode vir sem lucro e sem receita. A comparação com o mesmo trimestre do ano anterior só é feita quando o trimestre de referência existe e tem lucro positivo.
+- A moeda de `get_quarterly_history` vem de uma leitura da API privada do yfinance (`_data.cache_get`). Se o yfinance mudar isso, a moeda vira `null` e o log registra `moeda_nao_confirmada`, que traz o `ticker` e o `tipo_original`, sem `causa` nem `retryable`.
+- O VaR é histórico (percentil 5 dos retornos do último ano), então só enxerga o que já aconteceu naquele intervalo.
+- O Piotroski fica parcial para bancos, porque o yfinance não traz para eles o ativo e o passivo circulantes nem o custo da receita.
+- O servidor não valida a data do relatório de cada demonstrativo. Cada um usa a coluna mais recente dele.
 - Sem cache e sem limite de chamadas. Cada tool bate na API toda vez.
 
 ## Próximos passos
 
-- Métricas de risco (Sharpe, Sortino, drawdown, VaR, beta, alpha) e Piotroski, como no pipeline
-- Histórico trimestral de lucro, para a anomalia olhar a queda contra o mesmo trimestre do ano anterior
-- Testes para clients, services e tools
-- Cache para não buscar de novo um dado que acabou de chegar
-- Dockerfile e transporte HTTP, para o servidor rodar fora da máquina do cliente
+- Autenticação no transporte HTTP (hoje ele só deve ficar no localhost ou atrás de um proxy, como o LiteLLM) e o pipeline consumindo este servidor
 
 ## Estrutura
 
@@ -99,21 +207,23 @@ O código em `src/mcp_server_b3` tem camadas numeradas, e cada uma só importa d
 
 ```
 src/mcp_server_b3/
-├── core/       # Level 0: modelos Pydantic, exceções e formatação PT-BR
-├── clients/    # Level 1: Brapi, yfinance, Banco Central e notícias (Tavily e NewsAPI)
-├── services/   # Level 2: mercado (fallback e reconciliação do LPA, anomalias), macro e notícias
+├── core/       # Level 0: modelos Pydantic, exceções, logs JSON, cálculos, anomalias, Piotroski, risco e formatação PT-BR
+├── clients/    # Level 1: Brapi, yfinance, Banco Central e notícias (Tavily e NewsAPI), com a classificação de erros
+├── services/   # Level 2: mercado (fallback, reconciliação do LPA, anomalias, trimestral, Piotroski), macro, notícias e risco
 ├── tools/      # Level 3: as tools MCP, com docstring e tipagem
 └── server.py   # Level 4: instância do FastMCP e ponto de entrada
-tests/          # formatação
+notebooks/      # roteiro com um cliente MCP de verdade, por stdio
+docs/           # decisoes.md: o porquê das escolhas de erro, log, dados e análise; imagens/ com a captura do LiteLLM
+tests/          # clients, core, services, tools, servidor e notebook
 ```
 
 ## Stack
 
 | Camada | Tecnologia |
 |---|---|
-| Protocolo | MCP, com FastMCP (`mcp`) |
+| Protocolo | MCP, com FastMCP (`mcp`, travado em `>=1.2.0,<2`: a versão `2.3.0` tirou o `mcp.server.fastmcp`) |
 | Modelos | Pydantic |
-| Dados | Brapi, yfinance e API SGS do Banco Central |
+| Dados | Brapi, yfinance (`>=1.3`) e API SGS do Banco Central |
 | Notícias | Tavily, NewsAPI de reserva |
-| Testes | pytest e pytest-asyncio |
+| Testes | pytest, pytest-asyncio e pytest-socket |
 | Ambiente | uv, Python 3.12+ |
