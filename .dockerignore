@@ -2,7 +2,6 @@
 *
 !pyproject.toml
 !uv.lock
-!README.md
 !src/
 
 # Mesmo dentro das pastas liberadas
