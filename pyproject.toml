@@ -5,14 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mcp-server-b3-finance"
 version = "0.1.0"
-description = "MCP Server para dados financeiros e mercado de capitais brasileiro (B3, BCB, CVM)"
+description = "Servidor MCP com dados da B3 e do Banco Central: cotação, múltiplos, macro e notícias"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "mcp>=1.2.0",
+    "mcp>=1.2.0,<2",
     "pydantic>=2.0.0",
     "brapi>=1.13.0",
-    "yfinance>=0.2.40",
+    "yfinance>=1.3",
     "requests>=2.31.0",
     "pandas>=2.2.0",
     "numpy>=1.26.0",
@@ -26,10 +26,22 @@ mcp-server-b3 = "mcp_server_b3.server:main"
 
 [dependency-groups]
 dev = [
+    "nbformat>=5.11.1",
     "pytest>=8.0",
     "pytest-asyncio>=0.23.0",
+    "pytest-socket>=0.8.1",
     "ruff>=0.5.0",
+]
+notebooks = [
+    "ipykernel>=7.4.0",
+    "jupyter>=1.1.1",
+    "nbconvert>=7.17.2",
+    "nbformat>=5.11.1",
 ]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+addopts = "--allow-hosts=127.0.0.1,::1"
+asyncio_default_fixture_loop_scope = "function"
