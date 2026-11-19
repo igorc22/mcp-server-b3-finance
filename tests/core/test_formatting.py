@@ -1,4 +1,8 @@
-from mcp_server_b3.core.formatting import formatar_moeda_br, formatar_pct_br, sanitizar_ticker
+from mcp_server_b3.core.formatting import (
+    formatar_moeda_br,
+    formatar_pct_br,
+    sanitizar_ticker,
+)
 
 
 def test_sanitizar_ticker():
