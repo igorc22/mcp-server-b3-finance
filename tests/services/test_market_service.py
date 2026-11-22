@@ -2,6 +2,7 @@ from datetime import date
 
 import pytest
 
+from mcp_server_b3.core.anomalias import sinais_trimestrais
 from mcp_server_b3.core.exceptions import (
     FonteIndisponivelError,
     ParametroInvalidoError,
@@ -523,3 +524,38 @@ def test_obter_perfil_com_ticker_vazio_e_parametro_invalido():
 
     with pytest.raises(ParametroInvalidoError):
         servico.obter_perfil("  .SA ")
+
+
+def _trimestres_prejuizo_e_queda():
+    return HistoricoTrimestral(
+        ticker="PETR4",
+        moeda="BRL",
+        trimestres=[
+            TrimestreLucro(data_fim=date(2026, 9, 30), lucro_liquido=-15.0),
+            TrimestreLucro(data_fim=date(2025, 9, 30), lucro_liquido=100.0),
+        ],
+        fonte="YFinance",
+    )
+
+
+def test_detectar_anomalias_traz_um_detalhe_por_sinal():
+    trimestral = _trimestres_prejuizo_e_queda()
+    yf = FakeYFinance(cotacao=_cotacao(variacao=0.5), indicadores=_indicadores(pl=10.0, lpa=4.0, roe=15.0),
+                      trimestral=trimestral)
+
+    resultado = _servico(brapi=FakeBrapi(cotacao=_cotacao(variacao=0.5)), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert resultado.sinais == ["prejuizo", "queda_lucro"]
+    assert [(d.tipo, d.descricao) for d in resultado.detalhes] == sinais_trimestrais(trimestral.trimestres)
+    assert [d.tipo for d in resultado.detalhes] == resultado.sinais
+    assert resultado.descricao == "; ".join(d.descricao for d in resultado.detalhes)
+
+
+def test_detalhes_de_variacao_pl_e_roe_trazem_o_texto_da_descricao():
+    yf = FakeYFinance(cotacao=_cotacao(variacao=6.0), indicadores=_indicadores(pl=-3.0, lpa=None, roe=-5.0))
+
+    resultado = _servico(brapi=FakeBrapi(cotacao=_cotacao(variacao=6.0)), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert [d.tipo for d in resultado.detalhes] == ["variacao_dia", "pl_negativo", "roe_negativo"]
+    assert resultado.descricao == "; ".join(d.descricao for d in resultado.detalhes)
+    assert "6.00%" in resultado.detalhes[0].descricao

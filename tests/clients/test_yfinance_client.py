@@ -570,3 +570,53 @@ def test_serie_invalida_ou_sem_moeda_deixa_moeda_none(monkeypatch, metodo, serie
     _ticker_com_os_dois_balancos(monkeypatch, serie)
 
     assert getattr(YFinanceClient(), metodo)("WEGE3").moeda is None
+
+
+def test_buscar_trimestral_traz_lucro_bruto(monkeypatch):
+    trimestral = pd.DataFrame(
+        [[1_000.0, 2_000.0], [10_000.0, 20_000.0], [4_000.0, 8_000.0]],
+        index=["Net Income", "Total Revenue", "Gross Profit"],
+        columns=pd.to_datetime(["2026-03-31", "2026-06-30"]),
+    )
+    _trocar_ticker(monkeypatch, serie_moeda=_serie(("2026-09-30", "BRL")), trimestral=trimestral)
+
+    historico = YFinanceClient().buscar_trimestral("WEGE3")
+
+    assert [t.data_fim.isoformat() for t in historico.trimestres] == ["2026-06-30", "2026-03-31"]
+    assert [t.lucro_bruto for t in historico.trimestres] == [8_000.0, 4_000.0]
+
+
+def test_buscar_trimestral_sem_gross_profit_deixa_none(monkeypatch):
+    trimestral = _financas_trimestrais(
+        lucro=[1_000.0, 2_000.0],
+        receita=[10_000.0, 20_000.0],
+        datas=["2026-06-30", "2026-03-31"],
+    )
+    _trocar_ticker(monkeypatch, serie_moeda=_serie(("2026-09-30", "BRL")), trimestral=trimestral)
+
+    historico = YFinanceClient().buscar_trimestral("WEGE3")
+
+    assert [t.lucro_bruto for t in historico.trimestres] == [None, None]
+    assert [t.lucro_liquido for t in historico.trimestres] == [1_000.0, 2_000.0]
+
+
+def test_buscar_trimestral_limita_a_oito_trimestres(monkeypatch):
+    cronologia = [
+        "2024-03-31", "2024-06-30", "2024-09-30", "2024-12-31", "2025-03-31",
+        "2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30",
+    ]
+    # colunas fora de ordem de propósito: o corte tem que vir depois de ordenar
+    embaralhadas = [cronologia[i] for i in (4, 0, 9, 2, 7, 1, 8, 3, 6, 5)]
+    lucro = [float(cronologia.index(data)) for data in embaralhadas]
+    trimestral = pd.DataFrame(
+        [lucro, [v * 10 for v in lucro]],
+        index=["Net Income", "Total Revenue"],
+        columns=pd.to_datetime(embaralhadas),
+    )
+    _trocar_ticker(monkeypatch, serie_moeda=_serie(("2026-09-30", "BRL")), trimestral=trimestral)
+
+    historico = YFinanceClient().buscar_trimestral("WEGE3")
+
+    esperados = list(reversed(cronologia))[:8]
+    assert [t.data_fim.isoformat() for t in historico.trimestres] == esperados
+    assert [t.lucro_liquido for t in historico.trimestres] == [float(cronologia.index(d)) for d in esperados]

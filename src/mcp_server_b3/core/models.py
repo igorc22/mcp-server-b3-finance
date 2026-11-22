@@ -60,9 +60,10 @@ class IndicadoresFundamentalistas(BaseModel):
 
 
 class TrimestreLucro(BaseModel):
-    """Lucro líquido e receita de um trimestre. Valor que a fonte não trouxe fica None."""
+    """Lucro líquido, lucro bruto e receita de um trimestre. Valor que a fonte não trouxe fica None."""
     data_fim: date = Field(description="Data de fechamento do trimestre")
     lucro_liquido: float | None = Field(default=None, description="Lucro líquido do trimestre, na moeda do histórico")
+    lucro_bruto: float | None = Field(default=None, description="Lucro bruto do trimestre (receita menos custo dos produtos ou serviços), na moeda do histórico")
     receita: float | None = Field(default=None, description="Receita total do trimestre, na moeda do histórico")
 
 
@@ -130,6 +131,12 @@ class NoticiaFinanceira(BaseModel):
     publicado_em: str | None = None
 
 
+class SinalDetalhe(BaseModel):
+    """Uma regra de anomalia que disparou: o tipo (o mesmo de `sinais`) e o texto que a descreve."""
+    tipo: str = Field(description="Tipo da regra, como variacao_dia, prejuizo ou queda_lucro")
+    descricao: str = Field(description="Texto da regra, com os números que a fizeram disparar")
+
+
 class ResultadoAnomalia(BaseModel):
     """Saída do detector de anomalias: se achou algo, o texto, a severidade e as fontes que ficaram de fora."""
     ticker: str
@@ -137,6 +144,7 @@ class ResultadoAnomalia(BaseModel):
     descricao: str
     severidade: str = Field(description="baixa, media ou alta")
     sinais: list[str] = Field(default_factory=list, description="Tipos das regras que dispararam")
+    detalhes: list[SinalDetalhe] = Field(default_factory=list, description="Uma entrada por sinal, na mesma ordem de sinais")
     metricas_avaliadas: list[str] = Field(default_factory=list)
     avisos: list[Aviso] = Field(default_factory=list, description="Fontes que falharam e não entraram na análise")
 

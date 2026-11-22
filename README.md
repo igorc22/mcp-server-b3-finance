@@ -10,11 +10,11 @@ Cada tool devolve um dicionário (ou uma lista deles) validado por modelos Pydan
 
 - Mercado: cotação, 52 semanas e volume pela Brapi, com o yfinance de reserva se a Brapi não responde ou não tem o ticker. Múltiplos (P/L, P/VP, ROE, DY, LPA, EV/EBITDA) e histórico de preços pelo yfinance.
 - Reconciliação: se o preço dividido pelo LPA diverge mais de 10% do P/L, o serviço descarta o LPA, para não entregar dois números que se contradizem.
-- Balanços: lucro líquido e receita por trimestre, e a nota Piotroski calculada sobre os demonstrativos anuais, ambos pelo yfinance.
+- Balanços: lucro líquido, lucro bruto e receita dos 8 trimestres mais recentes, e a nota Piotroski calculada sobre os demonstrativos anuais, ambos pelo yfinance.
 - Risco: Sharpe, Sortino, drawdown máximo, VaR 95% diário, beta e alpha no último ano, contra o IBOV, com a Selic do Banco Central como taxa livre de risco.
 - Macro e notícias: SELIC, CDI, IPCA de 12 meses e dólar PTAX direto da API SGS do Banco Central, sem chave. Notícias pela Tavily, com a NewsAPI de reserva.
 
-A detecção de anomalia junta seis regras com limites fixos no código: variação do dia de 5% ou mais (média até 10%, alta a partir daí), P/L negativo (alta), ROE negativo (média), prejuízo no último trimestre (alta), queda de mais de 30% no lucro do trimestre contra o mesmo do ano anterior (média) e Piotroski de 0 a 3 com os nove critérios avaliados (média). O resultado traz a descrição, a severidade, os sinais que dispararam, as métricas avaliadas e os avisos.
+A detecção de anomalia junta seis regras com limites fixos no código: variação do dia de 5% ou mais (média até 10%, alta a partir daí), P/L negativo (alta), ROE negativo (média), prejuízo no último trimestre (alta), queda de mais de 30% no lucro do trimestre contra o mesmo do ano anterior (média) e Piotroski de 0 a 3 com os nove critérios avaliados (média). O resultado traz a descrição, a severidade, os sinais que dispararam com o texto de cada um em `detalhes`, as métricas avaliadas e os avisos.
 
 ## Ferramentas
 
@@ -24,11 +24,11 @@ A detecção de anomalia junta seis regras com limites fixos no código: variaç
 | `get_company_profile` | Nome, setor e subsetor da B3, valor de mercado, sumário do negócio e os maiores do setor com a posição da empresa. Ticker inexistente vira erro com sugestão. Devolve `dados` e `avisos`. | Brapi |
 | `get_fundamental_data` | P/L, P/VP, ROE, DY, LPA, EV/EBITDA, margem líquida e dívida líquida/EBITDA. | yfinance |
 | `get_historical_prices` | Fechamento e volume diários. Períodos: `5d`, `1mo`, `3mo`, `6mo`, `1y`, `2y`, `5y`. | yfinance |
-| `get_quarterly_history` | Lucro líquido e receita por trimestre, do mais recente ao mais antigo, com a `moeda`. | yfinance |
+| `get_quarterly_history` | Lucro líquido, lucro bruto e receita dos 8 trimestres mais recentes, do mais recente ao mais antigo, com a `moeda`. | yfinance |
 | `get_piotroski_score` | Nota de 0 a 9 pelos nove critérios de lucro, caixa, dívida, liquidez, diluição e margem bruta, com os critérios avaliados. | yfinance |
 | `get_economic_indicators` | SELIC, CDI, IPCA 12m e PTAX, todos ou só o que você pedir em `indicador`. Devolve `dados` e `avisos`. | Banco Central (SGS) |
 | `get_risk_metrics` | Sharpe, Sortino, drawdown máximo, VaR 95% diário, beta e alpha no último ano. Devolve `dados` e `avisos`. | yfinance (IBOV, `^BVSP`) e Banco Central (Selic) |
-| `detect_stock_anomalies` | Se há anomalia, a severidade (`baixa`, `media` ou `alta`), os `sinais` que dispararam, as `metricas_avaliadas` e os `avisos`. | Cálculo local, com yfinance |
+| `detect_stock_anomalies` | Se há anomalia, a severidade (`baixa`, `media` ou `alta`), os `sinais` que dispararam com o texto de cada um em `detalhes`, as `metricas_avaliadas` e os `avisos`. | Cálculo local, com yfinance |
 | `search_financial_news` | Título, resumo, URL, fonte e data das notícias sobre um ticker ou tema. Devolve `dados` e `avisos`. | Tavily, NewsAPI de reserva |
 | `search_web` | Pesquisa aberta na web para perguntas como "por que o lucro caiu no 3T26?": uma resposta curta (`resposta`, ou `null`) e as páginas com título, trecho, domínio e link (`resultados`). Devolve `dados` e `avisos`. | Tavily |
 
