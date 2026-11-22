@@ -62,6 +62,22 @@ uv run mcp-server-b3    # HTTP em http://127.0.0.1:8000/mcp
 
 Ou direto pelo Python: `uv run python -m mcp_server_b3.server`.
 
+O `Makefile` tem atalhos para os comandos do dia a dia (`make help` lista todos):
+
+```bash
+make install        # uv sync
+make run            # HTTP em http://127.0.0.1:8000/mcp
+make run-stdio      # o mesmo servidor por stdio
+make test           # pytest -q, tudo mockado
+make lint           # ruff check em src e tests
+make check          # lista as 9 tools registradas, sem subir servidor
+make inspector      # inspetor oficial do MCP, precisa de Node
+make docker-up      # docker compose up --build -d
+make docker-down
+```
+
+Sem o `make` (no Windows, ele se instala com `winget install ezwinports.make`), rode os comandos de cada alvo direto, como estão no `Makefile`.
+
 O endpoint do MCP é `/mcp`, e `/health` responde `{"status": "ok"}` para healthcheck. O servidor escuta por padrão em `127.0.0.1:8000`, e `MCP_SERVER_HOST` e `MCP_SERVER_PORT` mudam isso.
 
 O servidor HTTP não tem autenticação. `MCP_SERVER_HOST=0.0.0.0` só faz sentido atrás de um proxy (o LiteLLM cumpre esse papel) ou de uma rede que você controla, porque quem alcançar a porta gasta a sua cota de Brapi, Tavily e NewsAPI.
