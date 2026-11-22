@@ -27,7 +27,7 @@ class ServiceFalso:
         raise ParametroInvalidoError("periodo", "use 5d, 1mo, 3mo, 6mo, 1y, 2y ou 5y")
 
 
-def test_create_server_registra_as_10_tools():
+def test_create_server_registra_as_11_tools():
     nomes = {t.name for t in asyncio.run(create_server().list_tools())}
     assert nomes == {
         "get_stock_quote",
@@ -40,6 +40,7 @@ def test_create_server_registra_as_10_tools():
         "get_economic_indicators",
         "search_financial_news",
         "get_risk_metrics",
+        "search_web",
     }
 
 

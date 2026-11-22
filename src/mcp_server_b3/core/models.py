@@ -154,3 +154,17 @@ class MetricasRisco(BaseModel):
     beta: float | None = Field(default=None, description="Sensibilidade da ação ao benchmark")
     alpha_anual_pct: float | None = Field(default=None, description="Retorno anual acima do esperado pelo CAPM, em %; None sem Selic")
     fonte: str = Field(description="Fontes dos dados (ex: YFinance)")
+
+
+class ResultadoWeb(BaseModel):
+    """Uma página da busca na web: título, trecho cortado, domínio sem www e link."""
+    titulo: str = Field(description="Título da página")
+    trecho: str = Field(description="Trecho do conteúdo da página, cortado em 400 caracteres")
+    dominio: str = Field(description="Domínio da página sem www (ex: valor.globo.com)")
+    url: str = Field(description="Endereço completo da página")
+
+
+class ResultadoBusca(BaseModel):
+    """Resposta curta da busca, quando o provedor a devolve, e as páginas encontradas."""
+    resposta: str | None = Field(default=None, description="Resposta curta do provedor; None quando ele não devolveu uma")
+    resultados: list[ResultadoWeb] = Field(default_factory=list, description="Páginas encontradas, da mais relevante para a menos")

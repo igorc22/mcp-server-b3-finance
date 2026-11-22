@@ -2,7 +2,7 @@
 
 Servidor MCP (Model Context Protocol) que entrega dados da B3 e do Banco Central para qualquer cliente compatível com MCP, como o Claude Desktop, o Cursor ou um agente seu: cotação, múltiplos, histórico de preços, lucro trimestral, Piotroski, métricas de risco, SELIC, CDI, IPCA, PTAX, sinais de anomalia e notícias. É a versão em servidor das tools do [pipeline de inteligência financeira](../pipeline-inteligencia-financeira-b3), para outros agentes usarem as mesmas ferramentas sem passar pelo grafo.
 
-O servidor tem 10 tools e fala por HTTP (`streamable-http`), com o stdio como alternativa. Ele também é publicado no gateway LiteLLM (ver [Pelo LiteLLM](#pelo-litellm)). O que ainda falta está em [Próximos passos](#próximos-passos).
+O servidor tem 11 tools e fala por HTTP (`streamable-http`), com o stdio como alternativa. Ele também é publicado no gateway LiteLLM (ver [Pelo LiteLLM](#pelo-litellm)). O que ainda falta está em [Próximos passos](#próximos-passos).
 
 ## O que ele faz
 
@@ -30,6 +30,7 @@ A detecção de anomalia junta seis regras com limites fixos no código: variaç
 | `get_risk_metrics` | Sharpe, Sortino, drawdown máximo, VaR 95% diário, beta e alpha no último ano. Devolve `dados` e `avisos`. | yfinance (IBOV, `^BVSP`) e Banco Central (Selic) |
 | `detect_stock_anomalies` | Se há anomalia, a severidade (`baixa`, `media` ou `alta`), os `sinais` que dispararam, as `metricas_avaliadas` e os `avisos`. | Cálculo local, com yfinance |
 | `search_financial_news` | Título, resumo, URL, fonte e data das notícias sobre um ticker ou tema. Devolve `dados` e `avisos`. | Tavily, NewsAPI de reserva |
+| `search_web` | Pesquisa aberta na web para perguntas como "por que o lucro caiu no 3T26?": uma resposta curta (`resposta`, ou `null`) e as páginas com título, trecho, domínio e link (`resultados`). Devolve `dados` e `avisos`. | Tavily |
 
 Os tickers aceitam o código com ou sem `.SA` (`VALE3`, `TAEE11.SA`).
 

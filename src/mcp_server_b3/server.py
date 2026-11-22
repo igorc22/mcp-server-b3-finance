@@ -10,10 +10,12 @@ from mcp_server_b3.services.macro_service import MacroService
 from mcp_server_b3.services.market_service import MarketService
 from mcp_server_b3.services.news_service import NewsService
 from mcp_server_b3.services.risco_service import RiscoService
+from mcp_server_b3.services.web_service import WebService
 from mcp_server_b3.tools.macro_tools import register_macro_tools
 from mcp_server_b3.tools.market_tools import register_market_tools
 from mcp_server_b3.tools.news_tools import register_news_tools
 from mcp_server_b3.tools.risk_tools import register_risk_tools
+from mcp_server_b3.tools.web_tools import register_web_tools
 
 TRANSPORTES = ("stdio", "streamable-http")
 
@@ -53,11 +55,13 @@ def create_server() -> FastMCP:
     macro_service = MacroService()
     news_service = NewsService()
     risco_service = RiscoService()
+    web_service = WebService()
 
     register_market_tools(mcp, market_service)
     register_macro_tools(mcp, macro_service)
     register_news_tools(mcp, news_service)
     register_risk_tools(mcp, risco_service)
+    register_web_tools(mcp, web_service)
 
     return mcp
 
