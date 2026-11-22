@@ -219,6 +219,10 @@ A suíte cobre clients, services, tools, logs, cálculos, anomalias, Piotroski, 
 
 ## Estrutura
 
+O desenho mostra o caminho de uma chamada: o cliente MCP (Claude Desktop, Cursor, LiteLLM ou um agente) manda um `tools/call` ao servidor, a tool chama o service do domínio (mercado, macro ou notícias), o service pede o dado aos clients das fontes externas, e a falha de todas as fontes volta ao cliente como erro.
+
+![Arquitetura do MCP Server Financeiro: cliente MCP, servidor, tools por domínio, services, clients e fontes externas](docs/imagens/arquitetura-mcp.png)
+
 O código em `src/mcp_server_b3` tem camadas numeradas, e cada uma só importa das de baixo:
 
 ```
