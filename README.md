@@ -2,7 +2,7 @@
 
 Servidor MCP (Model Context Protocol) que entrega dados da B3 e do Banco Central para qualquer cliente compatível com MCP, como o Claude Desktop, o Cursor ou um agente seu: cotação, múltiplos, histórico de preços, lucro trimestral, Piotroski, métricas de risco, SELIC, CDI, IPCA, PTAX, sinais de anomalia e notícias. É a versão em servidor das tools do [pipeline de inteligência financeira](../pipeline-inteligencia-financeira-b3), para outros agentes usarem as mesmas ferramentas sem passar pelo grafo.
 
-O servidor tem 9 tools e fala por HTTP (`streamable-http`), com o stdio como alternativa. Ele também é publicado no gateway LiteLLM (ver [Pelo LiteLLM](#pelo-litellm)). O que ainda falta está em [Próximos passos](#próximos-passos).
+O servidor tem 10 tools e fala por HTTP (`streamable-http`), com o stdio como alternativa. Ele também é publicado no gateway LiteLLM (ver [Pelo LiteLLM](#pelo-litellm)). O que ainda falta está em [Próximos passos](#próximos-passos).
 
 ## O que ele faz
 
@@ -21,6 +21,7 @@ A detecção de anomalia junta seis regras com limites fixos no código: variaç
 | Ferramenta | O que devolve | Fontes |
 |---|---|---|
 | `get_stock_quote` | Cotação atual, variação no dia, faixa de 52 semanas e volume. | Brapi, com yfinance de reserva |
+| `get_company_profile` | Nome, setor e subsetor da B3, valor de mercado, sumário do negócio e os maiores do setor com a posição da empresa. Ticker inexistente vira erro com sugestão. Devolve `dados` e `avisos`. | Brapi |
 | `get_fundamental_data` | P/L, P/VP, ROE, DY, LPA, EV/EBITDA, margem líquida e dívida líquida/EBITDA. | yfinance |
 | `get_historical_prices` | Fechamento e volume diários. Períodos: `5d`, `1mo`, `3mo`, `6mo`, `1y`, `2y`, `5y`. | yfinance |
 | `get_quarterly_history` | Lucro líquido e receita por trimestre, do mais recente ao mais antigo, com a `moeda`. | yfinance |

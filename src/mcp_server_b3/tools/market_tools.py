@@ -18,6 +18,19 @@ def register_market_tools(mcp: FastMCP, service: MarketService) -> None:
         return cotacao.model_dump()
 
     @mcp.tool()
+    def get_company_profile(ticker: str) -> dict[str, Any]:
+        """Perfil de uma empresa da B3: nome, setor e subsetor da B3, valor de mercado, sumário do negócio e os maiores do setor por valor de mercado, com a posição da empresa.
+
+        Ticker inexistente é erro, e a mensagem traz a sugestão de um papel parecido quando há (ex: WEGE4 sugere WEGE3). Sem o token da Brapi, é erro de fonte. Se a lista do setor não vier, `pares` vem null e `avisos` diz o motivo; o resto do perfil segue.
+        A resposta traz `dados` (o perfil) e `avisos` (fontes que falharam, com o motivo em `causa`).
+        """
+        perfil, avisos = service.obter_perfil(ticker)
+        return {
+            "dados": perfil.model_dump(),
+            "avisos": [a.model_dump() for a in avisos],
+        }
+
+    @mcp.tool()
     def get_fundamental_data(ticker: str) -> dict[str, Any]:
         """Múltiplos da empresa: P/L, P/VP, ROE, DY, LPA, EV/EBITDA e margem líquida. Campo sem dado vem null.
 

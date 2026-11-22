@@ -20,6 +20,7 @@ from mcp_server_b3.core.models import (
     Cotacao,
     HistoricoTrimestral,
     IndicadoresFundamentalistas,
+    PerfilEmpresa,
     ResultadoAnomalia,
     ResultadoPiotroski,
 )
@@ -66,6 +67,30 @@ class MarketService:
         if falhas:
             raise agregar_falhas(falhas)
         raise TickerNaoEncontradoError(s_ticker)
+
+    def obter_perfil(self, ticker: str) -> tuple[PerfilEmpresa, list[Aviso]]:
+        """Perfil da Brapi com os maiores do setor. Pares que faltam viram aviso e o perfil segue com pares None."""
+        s_ticker = self._validar_ticker(ticker)
+        perfil = self.brapi.buscar_perfil(s_ticker)
+        if perfil is None:
+            raise TickerNaoEncontradoError(s_ticker)
+
+        avisos: list[Aviso] = []
+        try:
+            pares = self.brapi.buscar_pares(s_ticker)
+        except FonteIndisponivelError as exc:
+            avisos.append(Aviso.de_erro(exc))
+            pares = None
+        else:
+            if pares is None:
+                avisos.append(Aviso(
+                    fonte="Brapi",
+                    causa="sem_pares",
+                    retryable=False,
+                    detalhe="setor sem lista de papéis",
+                ))
+        perfil.pares = pares
+        return perfil, avisos
 
     def obter_indicadores(self, ticker: str) -> IndicadoresFundamentalistas:
         """Múltiplos do yfinance. Descarta o LPA se ele não bate com o P/L."""

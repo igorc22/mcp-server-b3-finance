@@ -18,6 +18,33 @@ class Cotacao(BaseModel):
     atualizado_em: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class ParDoSetor(BaseModel):
+    """Uma empresa da lista do setor, com o papel inteiro e o valor de mercado."""
+    ticker: str = Field(description="Papel inteiro da empresa (ex: WEGE3)")
+    nome: str = Field(description="Nome da empresa na lista da Brapi")
+    valor_mercado: float | None = Field(default=None, description="Valor de mercado em R$")
+
+
+class ParesDoSetor(BaseModel):
+    """Os maiores do setor por valor de mercado e a posição da empresa consultada. Uma linha por empresa."""
+    setor: str = Field(description="Nome do setor na lista da Brapi, em inglês (ex: Producer Manufacturing)")
+    posicao: int | None = Field(default=None, description="Posição da empresa, 1 = maior valor de mercado; None se ela não está na lista")
+    total: int = Field(description="Quantas empresas o setor tem na lista")
+    pares: list[ParDoSetor] = Field(description="Os maiores do setor, do maior para o menor")
+
+
+class PerfilEmpresa(BaseModel):
+    """Cadastro e porte da empresa, com os maiores do setor. Campo que a Brapi não trouxe fica None."""
+    ticker: str
+    nome: str | None = Field(default=None, description="Nome da empresa (long_name da Brapi)")
+    setor: str | None = Field(default=None, description="Setor da B3 em português (ex: Bens Industriais)")
+    subsetor: str | None = Field(default=None, description="Subsetor da B3 em português (ex: Máquinas e Equipamentos)")
+    valor_mercado: float | None = Field(default=None, description="Valor de mercado em R$")
+    sumario: str | None = Field(default=None, description="Descrição do negócio")
+    pares: ParesDoSetor | None = Field(default=None, description="Maiores do setor e posição da empresa; None se a lista não veio")
+    fonte: str = Field(description="Fonte dos dados (ex: Brapi)")
+
+
 class IndicadoresFundamentalistas(BaseModel):
     """Múltiplos e indicadores de rentabilidade. Campo que a fonte não trouxe fica None."""
     ticker: str

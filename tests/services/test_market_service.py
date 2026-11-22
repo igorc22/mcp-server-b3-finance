@@ -12,6 +12,9 @@ from mcp_server_b3.core.models import (
     DemonstrativosAnuais,
     HistoricoTrimestral,
     IndicadoresFundamentalistas,
+    ParDoSetor,
+    ParesDoSetor,
+    PerfilEmpresa,
     TrimestreLucro,
 )
 from mcp_server_b3.services.market_service import MarketService
@@ -428,3 +431,95 @@ def test_piotroski_com_9_criterios_e_nota_acima_de_3_entra_nas_metricas_sem_sina
 
     assert "piotroski" in resultado.metricas_avaliadas
     assert "piotroski_fraco" not in resultado.sinais
+
+
+class FakeBrapiPerfil:
+    """Cliente da Brapi para o perfil: devolve o perfil e os pares configurados, ou levanta."""
+
+    def __init__(self, perfil=None, pares=None, erro_pares=None):
+        self.perfil = perfil
+        self.pares = pares
+        self.erro_pares = erro_pares
+        self.chamadas = []
+
+    def buscar_perfil(self, ticker):
+        self.chamadas.append(("buscar_perfil", ticker))
+        return self.perfil
+
+    def buscar_pares(self, ticker, limite=5):
+        self.chamadas.append(("buscar_pares", ticker))
+        if self.erro_pares:
+            raise self.erro_pares
+        return self.pares
+
+
+def _perfil(ticker="WEGE3"):
+    return PerfilEmpresa(ticker=ticker, nome="WEG S.A.", setor="Bens Industriais",
+                         subsetor="Máquinas", fonte="Brapi")
+
+
+def _pares(ticker="WEGE3"):
+    return ParesDoSetor(setor="Producer Manufacturing", posicao=1, total=2,
+                        pares=[ParDoSetor(ticker=ticker, nome="WEG S.A.", valor_mercado=80.0)])
+
+
+def test_obter_perfil_anexa_pares():
+    brapi = FakeBrapiPerfil(perfil=_perfil(), pares=_pares())
+    servico = MarketService(brapi_client=brapi, yfinance_client=FakeYFinance())
+
+    perfil, avisos = servico.obter_perfil("WEGE3")
+
+    assert perfil.pares.posicao == 1
+    assert perfil.pares.pares[0].ticker == "WEGE3"
+    assert avisos == []
+
+
+def test_obter_perfil_sem_pares_vira_aviso_e_pares_none():
+    erro = FonteIndisponivelError("Brapi", "http_5xx", True, "lista do setor")
+    brapi = FakeBrapiPerfil(perfil=_perfil(), erro_pares=erro)
+    servico = MarketService(brapi_client=brapi, yfinance_client=FakeYFinance())
+
+    perfil, avisos = servico.obter_perfil("WEGE3")
+
+    assert perfil.pares is None
+    assert perfil.nome == "WEG S.A."
+    assert len(avisos) == 1
+    assert avisos[0].fonte == "Brapi"
+    assert avisos[0].causa == "http_5xx"
+    assert avisos[0].retryable is True
+
+
+def test_obter_perfil_setor_sem_lista_vira_aviso_sem_erro():
+    brapi = FakeBrapiPerfil(perfil=_perfil(), pares=None)
+    servico = MarketService(brapi_client=brapi, yfinance_client=FakeYFinance())
+
+    perfil, avisos = servico.obter_perfil("WEGE3")
+
+    assert perfil.pares is None
+    assert len(avisos) == 1
+    assert avisos[0].causa == "sem_pares"
+    assert avisos[0].retryable is False
+
+
+def test_obter_perfil_normaliza_ticker_antes_da_brapi():
+    brapi = FakeBrapiPerfil(perfil=_perfil(), pares=_pares())
+    servico = MarketService(brapi_client=brapi, yfinance_client=FakeYFinance())
+
+    servico.obter_perfil("wege3.sa")
+
+    assert brapi.chamadas == [("buscar_perfil", "WEGE3"), ("buscar_pares", "WEGE3")]
+
+
+def test_obter_perfil_sem_resultado_da_brapi_vira_ticker_nao_encontrado():
+    brapi = FakeBrapiPerfil(perfil=None)
+    servico = MarketService(brapi_client=brapi, yfinance_client=FakeYFinance())
+
+    with pytest.raises(TickerNaoEncontradoError):
+        servico.obter_perfil("XYZW3")
+
+
+def test_obter_perfil_com_ticker_vazio_e_parametro_invalido():
+    servico = MarketService(brapi_client=FakeBrapiPerfil(), yfinance_client=FakeYFinance())
+
+    with pytest.raises(ParametroInvalidoError):
+        servico.obter_perfil("  .SA ")
