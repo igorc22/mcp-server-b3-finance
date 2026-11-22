@@ -9,10 +9,11 @@ O servidor tem 11 tools e fala por HTTP (`streamable-http`), com o stdio como al
 Cada tool devolve um dicionário (ou uma lista deles) validado por modelos Pydantic. Por área:
 
 - Mercado: cotação, 52 semanas e volume pela Brapi, com o yfinance de reserva se a Brapi não responde ou não tem o ticker. Múltiplos (P/L, P/VP, ROE, DY, LPA, EV/EBITDA) e histórico de preços pelo yfinance.
+- Perfil: nome, setor e subsetor da B3, sumário do negócio e os maiores do setor com a posição da empresa, pela Brapi. Só funciona com `BRAPI_TOKEN`, porque não há fonte de reserva para o setor.
 - Reconciliação: se o preço dividido pelo LPA diverge mais de 10% do P/L, o serviço descarta o LPA, para não entregar dois números que se contradizem.
 - Balanços: lucro líquido, lucro bruto e receita dos 8 trimestres mais recentes, e a nota Piotroski calculada sobre os demonstrativos anuais, ambos pelo yfinance.
 - Risco: Sharpe, Sortino, drawdown máximo, VaR 95% diário, beta e alpha no último ano, contra o IBOV, com a Selic do Banco Central como taxa livre de risco.
-- Macro e notícias: SELIC, CDI, IPCA de 12 meses e dólar PTAX direto da API SGS do Banco Central, sem chave. Notícias pela Tavily, com a NewsAPI de reserva.
+- Macro e notícias: SELIC, CDI, IPCA de 12 meses e dólar PTAX direto da API SGS do Banco Central, sem chave. Notícias pela Tavily, com a NewsAPI de reserva. Para perguntas abertas, como o motivo de uma queda no lucro, a `search_web` pesquisa na Tavily e devolve uma resposta curta com as páginas.
 
 A detecção de anomalia junta seis regras com limites fixos no código: variação do dia de 5% ou mais (média até 10%, alta a partir daí), P/L negativo (alta), ROE negativo (média), prejuízo no último trimestre (alta), queda de mais de 30% no lucro do trimestre contra o mesmo do ano anterior (média) e Piotroski de 0 a 3 com os nove critérios avaliados (média). O resultado traz a descrição, a severidade, os sinais que dispararam com o texto de cada um em `detalhes`, as métricas avaliadas e os avisos.
 
@@ -38,7 +39,7 @@ A dívida líquida/EBITDA é uma aproximação: a dívida total menos o caixa, d
 
 ## Formato das respostas: `dados` e `avisos`
 
-As tools de macro, notícias e risco devolvem um objeto com duas partes: `dados`, com o que respondeu, e `avisos`, com o que ficou de fora. Um aviso tem estes campos:
+As tools de macro, notícias, risco, perfil e busca na web devolvem um objeto com duas partes: `dados`, com o que respondeu, e `avisos`, com o que ficou de fora. Um aviso tem estes campos:
 
 | Campo | O que traz |
 |---|---|
@@ -53,6 +54,8 @@ Quando aparecem os avisos:
 - `search_financial_news`: uma fonte que falha vira aviso, se a outra responde. Se nenhuma responde, a tool dá erro.
 - `get_risk_metrics`: se a Selic não vem, o aviso aponta a fonte (Banco Central) e a causa, e Sharpe, Sortino e alpha ficam `null`. Os outros campos saem normalmente.
 - `detect_stock_anomalies`: traz o campo `avisos` no próprio resultado, com as fontes de lucro trimestral e de Piotroski que falharam. As regras que dependiam delas ficam de fora. Falha na cotação ou nos múltiplos continua sendo erro.
+- `get_company_profile`: se a lista dos maiores do setor falha, o perfil sai com `pares` `null` e um aviso com a causa. Se a Brapi não tem lista para o setor, o aviso traz `causa` `sem_pares`. Sem `BRAPI_TOKEN`, não há perfil e a tool dá erro `sem_configuracao`, sem aviso.
+- `search_web`: a busca tem uma fonte só, então a falha vira erro e `avisos` vem sempre vazio. Sem `TAVILY_API_KEY`, o erro é `sem_configuracao`.
 
 ## Como rodar
 
@@ -72,7 +75,7 @@ make run            # HTTP em http://127.0.0.1:8000/mcp
 make run-stdio      # o mesmo servidor por stdio
 make test           # pytest -q, tudo mockado
 make lint           # ruff check em src e tests
-make check          # lista as 9 tools registradas, sem subir servidor
+make check          # lista as 11 tools registradas, sem subir servidor
 make inspector      # inspetor oficial do MCP, precisa de Node
 make docker-up      # docker compose up --build -d
 make docker-down
@@ -84,7 +87,7 @@ O endpoint do MCP é `/mcp`, e `/health` responde `{"status": "ok"}` para health
 
 O servidor HTTP não tem autenticação. `MCP_SERVER_HOST=0.0.0.0` só faz sentido atrás de um proxy (o LiteLLM cumpre esse papel) ou de uma rede que você controla, porque quem alcançar a porta gasta a sua cota de Brapi, Tavily e NewsAPI.
 
-Para ver o servidor funcionando com um cliente MCP de verdade, o notebook `notebooks/01_testando_o_mcp.ipynb` sobe o servidor, chama as nove tools e mostra os erros e os avisos. Ele conversa por stdio e liga esse transporte sozinho. Usa um grupo de dependências próprio: `uv sync --group notebooks`.
+Para ver o servidor funcionando com um cliente MCP de verdade, o notebook `notebooks/01_testando_o_mcp.ipynb` sobe o servidor, chama as nove tools da primeira versão (as que ainda não tinham perfil nem busca web) e mostra os erros e os avisos. Ele conversa por stdio e liga esse transporte sozinho. Usa um grupo de dependências próprio: `uv sync --group notebooks`.
 
 ### Conectando a um cliente MCP
 
@@ -106,7 +109,7 @@ Para registrar, abra *MCP Servers* no painel, clique em *Add New MCP Server*, d�
 
 ![Aba MCP Tools do servidor b3_finance no LiteLLM, listando as 9 tools](docs/imagens/litellm-mcp-tools.png)
 
-A aba *MCP Tools* mostra as 9 tools. A descrição de cada uma é a docstring da função, então é ela que o modelo lê para decidir qual chamar.
+A captura acima é de quando o servidor tinha 9 tools. Hoje são 11, com `get_company_profile` e `search_web`, e a aba mostra as que o gateway tiver registrado depois de atualizar a lista. A descrição de cada uma é a docstring da função, então é ela que o modelo lê para decidir qual chamar.
 
 ### Por stdio
 
@@ -158,8 +161,8 @@ Para usar o container por stdio, force o transporte e abra o stdin (`-i`, e nunc
 
 | Variável | Onde conseguir | Precisa? |
 |---|---|---|
-| `BRAPI_TOKEN` (ou `BRAPI_API_KEY`) | [brapi.dev](https://brapi.dev), token no [painel](https://brapi.dev/dashboard), plano gratuito | Recomendada. Sem ela, a cotação vem do yfinance |
-| `TAVILY_API_KEY` | [app.tavily.com](https://app.tavily.com), em "API Keys" | Para notícias. Se faltar, tenta a NewsAPI |
+| `BRAPI_TOKEN` (ou `BRAPI_API_KEY`) | [brapi.dev](https://brapi.dev), token no [painel](https://brapi.dev/dashboard), plano gratuito | Recomendada. Sem ela, a cotação vem do yfinance, mas `get_company_profile` dá erro, porque o perfil só vem da Brapi |
+| `TAVILY_API_KEY` | [app.tavily.com](https://app.tavily.com), em "API Keys" | Para `search_web`, sem reserva, e para notícias, com a NewsAPI como reserva. Sem ela, `search_web` dá erro e as notícias passam à NewsAPI |
 | `NEWS_API_KEY` | [newsapi.org/register](https://newsapi.org/register), plano gratuito | Para notícias, como reserva da Tavily |
 | `LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` ou `ERROR`. Os logs saem em JSON no stderr | Não. O padrão é `INFO` |
 | `MCP_TRANSPORT` | `streamable-http` ou `stdio` | Não. O padrão é `streamable-http` |
@@ -167,7 +170,7 @@ Para usar o container por stdio, force o transporte e abra o stdin (`-i`, e nunc
 
 Se as duas variáveis da Brapi existirem, vale `BRAPI_TOKEN`.
 
-O Banco Central e o yfinance não pedem chave. Sem nenhuma chave, só as notícias ficam de fora.
+O Banco Central e o yfinance não pedem chave. Sem nenhuma chave, ficam de fora o perfil da empresa, a busca na web e as notícias. Cotação, múltiplos, balanços, risco e anomalias seguem pelo yfinance.
 
 ## Erros e logs
 
@@ -194,7 +197,7 @@ O `tipo_original` traz o nome da classe de exceção que a biblioteca levantou (
 | `resposta_invalida` | `false` | `ValueError`, `KeyError` ou `TypeError`: a fonte pode ter mudado o formato |
 | `resposta_vazia` | `true` | O benchmark `^BVSP` veio sem fechamento. Só em `get_risk_metrics`: é falha da fonte, não ausência de dado |
 | `desconhecido` | `false` | Qualquer outra exceção |
-| `sem_configuracao` | `false` | Nenhuma chave de notícias no `.env` |
+| `sem_configuracao` | `false` | Chave ausente: nenhuma das de notícias (Tavily e NewsAPI), `TAVILY_API_KEY` em `search_web` ou `BRAPI_TOKEN` em `get_company_profile` |
 
 ## Testes
 
