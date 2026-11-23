@@ -20,8 +20,10 @@ from mcp_server_b3.core.models import (
     Cotacao,
     HistoricoTrimestral,
     IndicadoresFundamentalistas,
+    PerfilEmpresa,
     ResultadoAnomalia,
     ResultadoPiotroski,
+    SinalDetalhe,
 )
 from mcp_server_b3.core.piotroski import calcular_piotroski
 
@@ -66,6 +68,30 @@ class MarketService:
         if falhas:
             raise agregar_falhas(falhas)
         raise TickerNaoEncontradoError(s_ticker)
+
+    def obter_perfil(self, ticker: str) -> tuple[PerfilEmpresa, list[Aviso]]:
+        """Perfil da Brapi com os maiores do setor. Pares que faltam viram aviso e o perfil segue com pares None."""
+        s_ticker = self._validar_ticker(ticker)
+        perfil = self.brapi.buscar_perfil(s_ticker)
+        if perfil is None:
+            raise TickerNaoEncontradoError(s_ticker)
+
+        avisos: list[Aviso] = []
+        try:
+            pares = self.brapi.buscar_pares(s_ticker)
+        except FonteIndisponivelError as exc:
+            avisos.append(Aviso.de_erro(exc))
+            pares = None
+        else:
+            if pares is None:
+                avisos.append(Aviso(
+                    fonte="Brapi",
+                    causa="sem_pares",
+                    retryable=False,
+                    detalhe="setor sem lista de papéis",
+                ))
+        perfil.pares = pares
+        return perfil, avisos
 
     def obter_indicadores(self, ticker: str) -> IndicadoresFundamentalistas:
         """Múltiplos do yfinance. Descarta o LPA se ele não bate com o P/L."""
@@ -123,52 +149,61 @@ class MarketService:
         return calcular_piotroski(s_ticker, demonstrativos.atual, demonstrativos.anterior)
 
     @staticmethod
-    def _buscar_opcional(buscar, avisos: list[Aviso]):
+    def _buscar_opcional(buscar, avisos: list[Aviso], falhas: list[FonteIndisponivelError]):
         """Dado que só alimenta uma regra: falha de fonte vira aviso e a regra segue sem ele."""
         try:
             return buscar()
         except FonteIndisponivelError as exc:
             avisos.append(Aviso.de_erro(exc))
+            falhas.append(exc)
             return None
 
     def detectar_anomalias(self, ticker: str) -> ResultadoAnomalia:
-        """Regras sobre variação do dia, P/L, ROE, lucro trimestral e Piotroski. Fonte que falha vira aviso."""
+        """Regras sobre variação do dia, P/L, ROE, lucro trimestral e Piotroski. Fonte que falha vira aviso; sem nada para avaliar, levanta o erro da cotação."""
         s_ticker = self._validar_ticker(ticker)
-        cotacao = self.obter_cotacao(s_ticker)
-        indicadores = self.obter_indicadores(s_ticker)
-
-        anomalias = []
-        sinais = []
         avisos: list[Aviso] = []
+        falhas: list[FonteIndisponivelError] = []
+
+        cotacao = self._buscar_opcional(lambda: self.obter_cotacao(s_ticker), avisos, falhas)
+        indicadores = self._buscar_opcional(lambda: self.obter_indicadores(s_ticker), avisos, falhas)
+
+        detalhes: list[SinalDetalhe] = []
         severidade = "baixa"
-        metricas = ["variacao_dia_pct", "preco_sobre_lucro", "roe_pct"]
+        metricas: list[str] = []
 
-        if cotacao.variacao_dia_pct is not None and abs(cotacao.variacao_dia_pct) >= 5.0:
-            anomalias.append(f"Variação intradiária atípica de {cotacao.variacao_dia_pct:.2f}%")
-            sinais.append("variacao_dia")
-            severidade = "media" if abs(cotacao.variacao_dia_pct) < 10.0 else "alta"
+        if cotacao is not None:
+            metricas.append("variacao_dia_pct")
+            if cotacao.variacao_dia_pct is not None and abs(cotacao.variacao_dia_pct) >= 5.0:
+                detalhes.append(SinalDetalhe(
+                    tipo="variacao_dia",
+                    descricao=f"Variação intradiária atípica de {cotacao.variacao_dia_pct:.2f}%",
+                ))
+                severidade = "media" if abs(cotacao.variacao_dia_pct) < 10.0 else "alta"
 
-        if indicadores.preco_sobre_lucro is not None and indicadores.preco_sobre_lucro < 0:
-            anomalias.append(f"P/L negativo ({indicadores.preco_sobre_lucro:.1f}), indicando prejuízo contábil")
-            sinais.append("pl_negativo")
-            severidade = "alta"
+        if indicadores is not None:
+            metricas.extend(["preco_sobre_lucro", "roe_pct"])
 
-        if indicadores.roe_pct is not None and indicadores.roe_pct < 0:
-            anomalias.append(f"ROE negativo ({indicadores.roe_pct:.1f}%)")
-            sinais.append("roe_negativo")
-            if severidade == "baixa":
-                severidade = "media"
+            if indicadores.preco_sobre_lucro is not None and indicadores.preco_sobre_lucro < 0:
+                detalhes.append(SinalDetalhe(
+                    tipo="pl_negativo",
+                    descricao=f"P/L negativo ({indicadores.preco_sobre_lucro:.1f}), indicando prejuízo contábil",
+                ))
+                severidade = "alta"
 
-        trimestral = self._buscar_opcional(lambda: self.yfinance.buscar_trimestral(s_ticker), avisos)
+            if indicadores.roe_pct is not None and indicadores.roe_pct < 0:
+                detalhes.append(SinalDetalhe(tipo="roe_negativo", descricao=f"ROE negativo ({indicadores.roe_pct:.1f}%)"))
+                if severidade == "baixa":
+                    severidade = "media"
+
+        trimestral = self._buscar_opcional(lambda: self.yfinance.buscar_trimestral(s_ticker), avisos, falhas)
         recente = trimestre_mais_recente(trimestral.trimestres) if trimestral is not None else None
         if recente is not None and recente.lucro_liquido is not None:
             metricas.append("lucro_trimestral")
             for tipo, descricao in sinais_trimestrais(trimestral.trimestres):
-                anomalias.append(descricao)
-                sinais.append(tipo)
+                detalhes.append(SinalDetalhe(tipo=tipo, descricao=descricao))
                 severidade = max(severidade, SEVERIDADE_POR_SINAL[tipo], key=ORDEM_SEVERIDADE.__getitem__)
 
-        demonstrativos = self._buscar_opcional(lambda: self.yfinance.buscar_demonstrativos(s_ticker), avisos)
+        demonstrativos = self._buscar_opcional(lambda: self.yfinance.buscar_demonstrativos(s_ticker), avisos, falhas)
         if demonstrativos is not None:
             piotroski = calcular_piotroski(s_ticker, demonstrativos.atual, demonstrativos.anterior)
             if piotroski_avaliavel(piotroski):
@@ -176,12 +211,17 @@ class MarketService:
             sinal = sinal_piotroski(piotroski)
             if sinal is not None:
                 tipo, descricao = sinal
-                anomalias.append(descricao)
-                sinais.append(tipo)
+                detalhes.append(SinalDetalhe(tipo=tipo, descricao=descricao))
                 severidade = max(severidade, SEVERIDADE_POR_SINAL[tipo], key=ORDEM_SEVERIDADE.__getitem__)
 
-        possui = len(anomalias) > 0
-        desc = "; ".join(anomalias) if possui else "Nenhuma anomalia crítica identificada nos parâmetros avaliados."
+        # sem cotação e sem múltiplos, e sem lucro trimestral nem Piotroski avaliáveis, não há o que concluir;
+        # a cotação é a primeira busca, então a primeira falha é a dela, e o erro de hoje segue valendo
+        if not metricas:
+            raise falhas[0]
+
+        sinais = [d.tipo for d in detalhes]
+        possui = len(detalhes) > 0
+        desc = "; ".join(d.descricao for d in detalhes) if possui else "Nenhuma anomalia crítica identificada nos parâmetros avaliados."
 
         return ResultadoAnomalia(
             ticker=s_ticker,
@@ -189,6 +229,7 @@ class MarketService:
             descricao=desc,
             severidade=severidade,
             sinais=sinais,
+            detalhes=detalhes,
             metricas_avaliadas=metricas,
             avisos=avisos,
         )

@@ -7,7 +7,10 @@ import pytest
 
 from mcp_server_b3.clients import brapi_client
 from mcp_server_b3.clients.brapi_client import BrapiClient
-from mcp_server_b3.core.exceptions import FonteIndisponivelError
+from mcp_server_b3.core.exceptions import (
+    FonteIndisponivelError,
+    TickerNaoEncontradoError,
+)
 from mcp_server_b3.core.models import Cotacao
 
 
@@ -136,3 +139,164 @@ def test_token_so_com_espacos_conta_como_sem_token(monkeypatch):
 
     assert cliente.buscar_cotacao("PETR4") is None
     assert quote.chamadas == 0
+
+
+class FakeQuoteCompleto:
+    """Substitui client.quote para perfil e pares: retrieve (com modules) e list (busca e setor)."""
+
+    def __init__(self, resultado=None, erro_retrieve=None, papeis_busca=(), papeis_setor=(), erro_list=None):
+        self.resultado = resultado
+        self.erro_retrieve = erro_retrieve
+        self.papeis_busca = list(papeis_busca)
+        self.papeis_setor = list(papeis_setor)
+        self.erro_list = erro_list
+        self.chamadas_list = []
+
+    def retrieve(self, tickers, modules=None):
+        if self.erro_retrieve is not None:
+            raise self.erro_retrieve
+        return self.resultado
+
+    def list(self, **kwargs):
+        self.chamadas_list.append(kwargs)
+        if self.erro_list is not None:
+            raise self.erro_list
+        if "search" in kwargs:
+            return SimpleNamespace(stocks=self.papeis_busca, total_pages=1)
+        return SimpleNamespace(stocks=self.papeis_setor, total_pages=1)
+
+
+def _cliente_perfil(quote):
+    cliente = BrapiClient(api_key="token-fake")
+    cliente._client = SimpleNamespace(quote=quote)
+    return cliente
+
+
+def _resposta_perfil(sector="Bens Industriais", industry="Máquinas e Equipamentos", sumario="Fabrica motores."):
+    perfil = SimpleNamespace(sector=sector, industry=industry, long_business_summary=sumario)
+    resultado = SimpleNamespace(
+        long_name="WEG S.A.", market_cap=180000000000.0, summary_profile=perfil
+    )
+    return SimpleNamespace(results=[resultado])
+
+
+def test_buscar_perfil_traz_setor_subsetor_e_sumario(monkeypatch):
+    _limpar_env_brapi(monkeypatch)
+    cliente = _cliente_perfil(FakeQuoteCompleto(resultado=_resposta_perfil()))
+
+    perfil = cliente.buscar_perfil("WEGE3")
+
+    assert perfil.ticker == "WEGE3"
+    assert perfil.nome == "WEG S.A."
+    assert perfil.setor == "Bens Industriais"
+    assert perfil.subsetor == "Máquinas e Equipamentos"
+    assert perfil.sumario == "Fabrica motores."
+    assert perfil.valor_mercado == 180000000000.0
+    assert perfil.pares is None
+    assert perfil.fonte == "Brapi"
+
+
+def test_buscar_perfil_sem_summary_profile_deixa_campos_none(monkeypatch):
+    _limpar_env_brapi(monkeypatch)
+    resultado = SimpleNamespace(long_name="WEG S.A.", market_cap=None, summary_profile=None)
+    cliente = _cliente_perfil(FakeQuoteCompleto(resultado=SimpleNamespace(results=[resultado])))
+
+    perfil = cliente.buscar_perfil("WEGE3")
+
+    assert perfil.nome == "WEG S.A."
+    assert perfil.setor is None
+    assert perfil.subsetor is None
+    assert perfil.sumario is None
+
+
+def test_buscar_perfil_levanta_ticker_nao_encontrado_no_404_com_sugestao(monkeypatch):
+    _limpar_env_brapi(monkeypatch)
+    resposta = httpx.Response(404, request=httpx.Request("GET", "https://brapi.dev/api/quote/WEGE4"))
+    erro = brapi.NotFoundError("não encontrado", response=resposta, body=None)
+    papeis = [SimpleNamespace(stock="WEGE3", name="WEG S.A.", sector="Bens Industriais", market_cap=1.0)]
+    cliente = _cliente_perfil(FakeQuoteCompleto(erro_retrieve=erro, papeis_busca=papeis))
+
+    with pytest.raises(TickerNaoEncontradoError) as info:
+        cliente.buscar_perfil("WEGE4")
+
+    assert "não encontrado" in str(info.value)
+    assert "Você quis dizer WEGE3" in str(info.value)
+
+
+def test_buscar_perfil_404_sem_sugestao_mantem_a_mensagem_padrao(monkeypatch):
+    _limpar_env_brapi(monkeypatch)
+    resposta = httpx.Response(404, request=httpx.Request("GET", "https://brapi.dev/api/quote/XYZW3"))
+    erro = brapi.NotFoundError("não encontrado", response=resposta, body=None)
+    cliente = _cliente_perfil(FakeQuoteCompleto(erro_retrieve=erro, papeis_busca=[]))
+
+    with pytest.raises(TickerNaoEncontradoError) as info:
+        cliente.buscar_perfil("XYZW3")
+
+    assert "não encontrado" in str(info.value)
+    assert "Você quis dizer" not in str(info.value)
+
+
+def test_buscar_perfil_sem_token_levanta_fonte_indisponivel_sem_configuracao(monkeypatch):
+    _limpar_env_brapi(monkeypatch)
+    quote = FakeQuoteCompleto(resultado=_resposta_perfil())
+    cliente = BrapiClient(api_key="")
+    cliente._client = SimpleNamespace(quote=quote)
+
+    with pytest.raises(FonteIndisponivelError) as info:
+        cliente.buscar_perfil("WEGE3")
+
+    assert info.value.causa == "sem_configuracao"
+    assert info.value.retryable is False
+    assert info.value.detalhe == "defina BRAPI_TOKEN no .env"
+
+
+def test_buscar_pares_ordena_por_valor_de_mercado_e_remove_fracionarios(monkeypatch):
+    _limpar_env_brapi(monkeypatch)
+    busca = [SimpleNamespace(stock="TUPY3", name="Tupy S.A.", sector="Bens Industriais", market_cap=40.0)]
+    setor = [
+        SimpleNamespace(stock="WEGE3F", name="WEG S.A.", sector="Bens Industriais", market_cap=90.0),
+        SimpleNamespace(stock="WEGE3", name="WEG S.A.", sector="Bens Industriais", market_cap=80.0),
+        SimpleNamespace(stock="WEGE4", name="WEG S.A.", sector="Bens Industriais", market_cap=70.0),
+        SimpleNamespace(stock="TUPY3", name="Tupy S.A.", sector="Bens Industriais", market_cap=40.0),
+        SimpleNamespace(stock="ROMI3", name="Indústrias Romi", sector="Bens Industriais", market_cap=20.0),
+    ]
+    cliente = _cliente_perfil(FakeQuoteCompleto(papeis_busca=busca, papeis_setor=setor))
+
+    pares = cliente.buscar_pares("TUPY3", limite=5)
+
+    assert pares.setor == "Bens Industriais"
+    assert pares.total == 3
+    assert pares.posicao == 2
+    assert [p.ticker for p in pares.pares] == ["WEGE3", "TUPY3", "ROMI3"]
+    assert pares.pares[0].valor_mercado == 80.0
+
+
+def test_buscar_pares_devolve_none_quando_setor_nao_esta_na_lista(monkeypatch):
+    _limpar_env_brapi(monkeypatch)
+    cliente = _cliente_perfil(FakeQuoteCompleto(papeis_busca=[], papeis_setor=[]))
+
+    assert cliente.buscar_pares("WEGE3") is None
+
+
+def test_buscar_pares_sem_token_levanta_fonte_indisponivel(monkeypatch):
+    _limpar_env_brapi(monkeypatch)
+    cliente = BrapiClient(api_key="")
+    cliente._client = SimpleNamespace(quote=FakeQuoteCompleto())
+
+    with pytest.raises(FonteIndisponivelError) as info:
+        cliente.buscar_pares("WEGE3")
+
+    assert info.value.causa == "sem_configuracao"
+
+
+def test_404_com_busca_de_sugestao_falhando_ainda_levanta_ticker_nao_encontrado(monkeypatch):
+    _limpar_env_brapi(monkeypatch)
+    resposta = httpx.Response(404, request=httpx.Request("GET", "https://brapi.dev/api/quote/WEGE4"))
+    erro = brapi.NotFoundError("não encontrado", response=resposta, body=None)
+    cliente = _cliente_perfil(FakeQuoteCompleto(erro_retrieve=erro, erro_list=ErroHttp(500)))
+
+    with pytest.raises(TickerNaoEncontradoError) as info:
+        cliente.buscar_perfil("WEGE4")
+
+    assert "não encontrado" in str(info.value)
+    assert "Você quis dizer" not in str(info.value)

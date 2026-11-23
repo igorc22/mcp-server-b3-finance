@@ -10,6 +10,7 @@ from mcp_server_b3.core.models import (
     IndicadorMacro,
     MetricasRisco,
     NoticiaFinanceira,
+    PerfilEmpresa,
 )
 from mcp_server_b3.server import create_server
 from mcp_server_b3.tools.macro_tools import register_macro_tools
@@ -26,10 +27,11 @@ class ServiceFalso:
         raise ParametroInvalidoError("periodo", "use 5d, 1mo, 3mo, 6mo, 1y, 2y ou 5y")
 
 
-def test_create_server_registra_as_9_tools():
+def test_create_server_registra_as_11_tools():
     nomes = {t.name for t in asyncio.run(create_server().list_tools())}
     assert nomes == {
         "get_stock_quote",
+        "get_company_profile",
         "get_fundamental_data",
         "get_historical_prices",
         "get_quarterly_history",
@@ -38,6 +40,7 @@ def test_create_server_registra_as_9_tools():
         "get_economic_indicators",
         "search_financial_news",
         "get_risk_metrics",
+        "search_web",
     }
 
 
@@ -49,6 +52,24 @@ def test_erro_de_fonte_chega_ao_cliente_com_conselho_de_retry():
         asyncio.run(mcp.call_tool("get_stock_quote", {"ticker": "PETR4"}))
 
     assert "Vale tentar de novo" in str(info.value)
+
+
+class ServicePerfilFalso:
+    def obter_perfil(self, ticker):
+        perfil = PerfilEmpresa(ticker="WEGE3", nome="WEG S.A.", setor="Bens Industriais", fonte="Brapi")
+        return perfil, [Aviso(fonte="Brapi", causa="sem_pares", retryable=False, detalhe=None)]
+
+
+def test_get_company_profile_devolve_dados_e_avisos():
+    mcp = FastMCP("t")
+    register_market_tools(mcp, ServicePerfilFalso())
+
+    _, corpo = asyncio.run(mcp.call_tool("get_company_profile", {"ticker": "WEGE3"}))
+
+    assert corpo["dados"]["ticker"] == "WEGE3"
+    assert corpo["dados"]["setor"] == "Bens Industriais"
+    assert corpo["dados"]["pares"] is None
+    assert corpo["avisos"] == [{"fonte": "Brapi", "causa": "sem_pares", "retryable": False, "detalhe": None}]
 
 
 def test_periodo_invalido_chega_como_erro_claro():

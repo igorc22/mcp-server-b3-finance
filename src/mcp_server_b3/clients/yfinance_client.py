@@ -29,6 +29,7 @@ def _campo(linha, chave: str, conversor):
 
 
 SERIE_DA_MOEDA = "quarterlyNetIncome"
+TRIMESTRES_NO_HISTORICO = 8
 URL_SERIE = "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{simbolo}"
 
 
@@ -168,7 +169,7 @@ class YFinanceClient:
             raise falha_de_fonte("yfinance", "buscar_indicadores", exc, ticker=ticker) from exc
 
     def buscar_trimestral(self, ticker: str) -> HistoricoTrimestral | None:
-        """Lucro líquido e receita por trimestre, do mais recente ao mais antigo; None se não houver a linha de lucro."""
+        """Lucro líquido, lucro bruto e receita dos 8 trimestres mais recentes, do mais recente ao mais antigo; None se não houver a linha de lucro."""
         simbolo = self._format_ticker(ticker)
         try:
             ativo = yf.Ticker(simbolo)
@@ -176,16 +177,18 @@ class YFinanceClient:
             if financas is None or financas.empty or "Net Income" not in financas.index:
                 return None
 
-            # os trimestres vêm como colunas; a receita pode faltar e então fica None em todos
             lucros = financas.loc["Net Income"]
             receitas = financas.loc["Total Revenue"] if "Total Revenue" in financas.index else pd.Series(dtype=float)
+            brutos = financas.loc["Gross Profit"] if "Gross Profit" in financas.index else pd.Series(dtype=float)
+            datas = sorted(financas.columns, reverse=True)[:TRIMESTRES_NO_HISTORICO]
             trimestres = [
                 TrimestreLucro(
                     data_fim=pd.Timestamp(data).date(),
                     lucro_liquido=_campo(lucros, data, float),
+                    lucro_bruto=_campo(brutos, data, float),
                     receita=_campo(receitas, data, float),
                 )
-                for data in sorted(financas.columns, reverse=True)
+                for data in datas
             ]
             return HistoricoTrimestral(
                 ticker=ticker.upper().replace(".SA", ""),

@@ -64,13 +64,20 @@ O BCB tem quatro séries, e a falha de uma não deveria derrubar as outras. `con
 
 As notícias seguem a mesma regra. Se a Tavily responde sem resultado e a NewsAPI falha, a resposta traz `dados` vazio e um aviso com a fonte e a causa. Sem o aviso, a falha ficaria só no log, e o modelo leria a lista vazia como "não há notícia", quando parte da busca nem aconteceu. Levantar erro em qualquer falha seria pior, porque o erro da NewsAPI secundária engoliria uma resposta válida da Tavily. Por isso a falha vai para `avisos`, e `dados` entrega o que a fonte principal retornou.
 
+O perfil da empresa (`get_company_profile`) junta duas chamadas à Brapi: o cadastro do ticker e a lista dos maiores do setor. O cadastro é o que o usuário pediu, então sem ele a tool falha. A lista é complemento: se ela cai, o perfil sai com `pares` nulo e um aviso com a causa, porque descartar nome, setor e valor de mercado por causa dos pares jogaria fora uma resposta que estava certa. Quando a Brapi simplesmente não tem lista para o setor, o aviso traz a causa `sem_pares`, que não é falha de fonte e não gera linha de log.
+
+As anomalias seguiram o mesmo caminho depois. No começo, falha de cotação ou de múltiplos derrubava a tool inteira, mesmo com lucro trimestral e Piotroski respondendo. Agora cada fonte que falha vira aviso no próprio resultado e só as regras que dependiam dela ficam de fora: a variação do dia depende da cotação, e P/L e ROE dependem dos múltiplos. O erro da cotação só aparece quando nenhuma regra pôde ser avaliada, porque aí "sem anomalia" seria uma conclusão sem base. Como `metricas_avaliadas` só lista o que foi checado, quem lê sabe o que ficou de fora.
+
+A busca aberta (`search_web`) é o contrário. Tem uma fonte só, a Tavily, e sem reserva não há resposta parcial para completar: a falha vira erro e `avisos` vem sempre vazio. O campo existe só para o formato bater com as outras tools.
+
 ## Validação na borda, com mensagem que o modelo entende
 
 Um `periodo` inválido não pode virar lista vazia, porque o modelo leria isso como "sem histórico para este ativo". `ParametroInvalidoError` diz o que chegou e o que é aceito, e o modelo corrige a chamada. As checagens são estas:
 
 - `periodo` do histórico: só `5d`, `1mo`, `3mo`, `6mo`, `1y`, `2y` e `5y`, conferidos em `MarketService`.
 - `limite` das notícias: de 1 a 20, conferido em `NewsService`.
-- `ticker` vazio: recusado em todas as tools de ação, ou seja, cotação, indicadores, histórico, trimestral, Piotroski, anomalias e risco. `tema` vazio: recusado nas notícias.
+- `limite` da busca na web: de 1 a 20, conferido em `WebService`. `consulta` vazia também é recusada.
+- `ticker` vazio: recusado em todas as tools de ação, ou seja, cotação, indicadores, histórico, trimestral, Piotroski, anomalias, perfil e risco. `tema` vazio: recusado nas notícias.
 - `indicador` do Banco Central: a lista de séries mora no `BCBClient`, então a conferência fica ali e não no serviço de macro.
 
 ## Uma conta aproximada, avisada

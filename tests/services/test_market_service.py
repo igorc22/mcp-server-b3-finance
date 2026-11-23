@@ -2,6 +2,7 @@ from datetime import date
 
 import pytest
 
+from mcp_server_b3.core.anomalias import sinais_trimestrais
 from mcp_server_b3.core.exceptions import (
     FonteIndisponivelError,
     ParametroInvalidoError,
@@ -12,6 +13,9 @@ from mcp_server_b3.core.models import (
     DemonstrativosAnuais,
     HistoricoTrimestral,
     IndicadoresFundamentalistas,
+    ParDoSetor,
+    ParesDoSetor,
+    PerfilEmpresa,
     TrimestreLucro,
 )
 from mcp_server_b3.services.market_service import MarketService
@@ -42,10 +46,11 @@ class FakeBrapi:
 
 class FakeYFinance:
     def __init__(self, cotacao=None, erro_cotacao=None, indicadores=None, historico=None, trimestral=None,
-                 demonstrativos=None, erro_trimestral=None, erro_demonstrativos=None):
+                 demonstrativos=None, erro_trimestral=None, erro_demonstrativos=None, erro_indicadores=None):
         self.cotacao = cotacao
         self.erro_cotacao = erro_cotacao
         self.indicadores = indicadores
+        self.erro_indicadores = erro_indicadores
         self.historico = historico
         self.trimestral = trimestral
         self.demonstrativos = demonstrativos
@@ -73,6 +78,8 @@ class FakeYFinance:
 
     def buscar_indicadores(self, ticker):
         self.chamadas.append(("buscar_indicadores", ticker))
+        if self.erro_indicadores:
+            raise self.erro_indicadores
         return self.indicadores
 
     def buscar_historico(self, ticker, periodo="1mo"):
@@ -401,6 +408,89 @@ def test_trimestral_e_demonstrativos_com_falha_geram_dois_avisos():
     assert len(resultado.avisos) == 2
 
 
+def test_cotacao_falhando_mantem_o_prejuizo_do_trimestre_e_vira_aviso():
+    erro_brapi = FonteIndisponivelError("Brapi", causa="timeout", retryable=True)
+    erro_yf = FonteIndisponivelError("yfinance", causa="http_5xx", retryable=True)
+    yf = FakeYFinance(erro_cotacao=erro_yf, indicadores=_indicadores(pl=10.0, lpa=4.0, roe=15.0),
+                      trimestral=_trimestres_com_prejuizo_no_ultimo())
+
+    resultado = _servico(brapi=FakeBrapi(erro=erro_brapi), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert resultado.possui_anomalia is True
+    assert resultado.sinais == ["prejuizo"]
+    assert len(resultado.avisos) == 1
+    assert resultado.avisos[0].fonte == "Brapi e yfinance"
+    assert resultado.avisos[0].retryable is True
+    assert "variacao_dia_pct" not in resultado.metricas_avaliadas
+    assert "lucro_trimestral" in resultado.metricas_avaliadas
+
+
+def test_multiplos_falhando_mantem_o_prejuizo_e_a_variacao_do_dia():
+    erro = FonteIndisponivelError("yfinance", causa="timeout", retryable=True)
+    yf = FakeYFinance(cotacao=_cotacao(variacao=6.0), erro_indicadores=erro,
+                      trimestral=_trimestres_com_prejuizo_no_ultimo())
+
+    resultado = _servico(brapi=FakeBrapi(cotacao=_cotacao(variacao=6.0)), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert resultado.possui_anomalia is True
+    assert resultado.sinais == ["variacao_dia", "prejuizo"]
+    assert resultado.severidade == "alta"
+    assert [aviso.causa for aviso in resultado.avisos] == ["timeout"]
+    assert resultado.metricas_avaliadas == ["variacao_dia_pct", "lucro_trimestral"]
+
+
+def test_multiplos_falhando_nao_acusa_pl_nem_roe():
+    erro = FonteIndisponivelError("yfinance", causa="timeout", retryable=True)
+    yf = FakeYFinance(cotacao=_cotacao(variacao=0.5), erro_indicadores=erro, trimestral=_trimestres_sem_sinais())
+
+    resultado = _servico(brapi=FakeBrapi(cotacao=_cotacao(variacao=0.5)), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert resultado.possui_anomalia is False
+    assert "pl_negativo" not in resultado.sinais
+    assert "roe_negativo" not in resultado.sinais
+    assert "preco_sobre_lucro" not in resultado.metricas_avaliadas
+    assert "roe_pct" not in resultado.metricas_avaliadas
+
+
+def test_tudo_falhando_levanta_o_erro_da_cotacao_como_hoje():
+    erro_brapi = FonteIndisponivelError("Brapi", causa="timeout", retryable=True)
+    erro_yf = FonteIndisponivelError("yfinance", causa="http_5xx", retryable=True)
+    erro_fonte = FonteIndisponivelError("yfinance", causa="timeout", retryable=True)
+    yf = FakeYFinance(erro_cotacao=erro_yf, erro_indicadores=erro_fonte, erro_trimestral=erro_fonte,
+                      erro_demonstrativos=erro_fonte)
+
+    with pytest.raises(FonteIndisponivelError) as info:
+        _servico(brapi=FakeBrapi(erro=erro_brapi), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert info.value.fonte == "Brapi e yfinance"
+    assert info.value.retryable is True
+
+
+def test_cotacao_e_multiplos_falhando_sem_trimestral_nem_demonstrativos_levanta_o_erro_da_cotacao():
+    erro_brapi = FonteIndisponivelError("Brapi", causa="timeout", retryable=True)
+    erro_yf = FonteIndisponivelError("yfinance", causa="http_5xx", retryable=True)
+    erro_fonte = FonteIndisponivelError("yfinance", causa="timeout", retryable=True)
+    yf = FakeYFinance(erro_cotacao=erro_yf, erro_indicadores=erro_fonte, trimestral=None,
+                      erro_demonstrativos=erro_fonte)
+
+    with pytest.raises(FonteIndisponivelError) as info:
+        _servico(brapi=FakeBrapi(erro=erro_brapi), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert info.value.fonte == "Brapi e yfinance"
+
+
+def test_com_todas_as_fontes_respondendo_nao_ha_aviso_e_todas_as_regras_entram():
+    yf = FakeYFinance(cotacao=_cotacao(variacao=0.5), indicadores=_indicadores(pl=10.0, lpa=4.0, roe=15.0),
+                      trimestral=_trimestres_sem_sinais(), demonstrativos=_demonstrativos_saudaveis())
+
+    resultado = _servico(brapi=FakeBrapi(cotacao=_cotacao(variacao=0.5)), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert resultado.avisos == []
+    assert resultado.metricas_avaliadas == [
+        "variacao_dia_pct", "preco_sobre_lucro", "roe_pct", "lucro_trimestral", "piotroski",
+    ]
+
+
 def _demonstrativos_de_banco_parcial():
     atual = {"Net Income": 10.0, "Operating Cash Flow": 5.0, "Total Assets": 900.0,
              "Current Liabilities": 400.0, "Total Revenue": 900.0}
@@ -428,3 +518,130 @@ def test_piotroski_com_9_criterios_e_nota_acima_de_3_entra_nas_metricas_sem_sina
 
     assert "piotroski" in resultado.metricas_avaliadas
     assert "piotroski_fraco" not in resultado.sinais
+
+
+class FakeBrapiPerfil:
+    """Cliente da Brapi para o perfil: devolve o perfil e os pares configurados, ou levanta."""
+
+    def __init__(self, perfil=None, pares=None, erro_pares=None):
+        self.perfil = perfil
+        self.pares = pares
+        self.erro_pares = erro_pares
+        self.chamadas = []
+
+    def buscar_perfil(self, ticker):
+        self.chamadas.append(("buscar_perfil", ticker))
+        return self.perfil
+
+    def buscar_pares(self, ticker, limite=5):
+        self.chamadas.append(("buscar_pares", ticker))
+        if self.erro_pares:
+            raise self.erro_pares
+        return self.pares
+
+
+def _perfil(ticker="WEGE3"):
+    return PerfilEmpresa(ticker=ticker, nome="WEG S.A.", setor="Bens Industriais",
+                         subsetor="Máquinas", fonte="Brapi")
+
+
+def _pares(ticker="WEGE3"):
+    return ParesDoSetor(setor="Producer Manufacturing", posicao=1, total=2,
+                        pares=[ParDoSetor(ticker=ticker, nome="WEG S.A.", valor_mercado=80.0)])
+
+
+def test_obter_perfil_anexa_pares():
+    brapi = FakeBrapiPerfil(perfil=_perfil(), pares=_pares())
+    servico = MarketService(brapi_client=brapi, yfinance_client=FakeYFinance())
+
+    perfil, avisos = servico.obter_perfil("WEGE3")
+
+    assert perfil.pares.posicao == 1
+    assert perfil.pares.pares[0].ticker == "WEGE3"
+    assert avisos == []
+
+
+def test_obter_perfil_sem_pares_vira_aviso_e_pares_none():
+    erro = FonteIndisponivelError("Brapi", "http_5xx", True, "lista do setor")
+    brapi = FakeBrapiPerfil(perfil=_perfil(), erro_pares=erro)
+    servico = MarketService(brapi_client=brapi, yfinance_client=FakeYFinance())
+
+    perfil, avisos = servico.obter_perfil("WEGE3")
+
+    assert perfil.pares is None
+    assert perfil.nome == "WEG S.A."
+    assert len(avisos) == 1
+    assert avisos[0].fonte == "Brapi"
+    assert avisos[0].causa == "http_5xx"
+    assert avisos[0].retryable is True
+
+
+def test_obter_perfil_setor_sem_lista_vira_aviso_sem_erro():
+    brapi = FakeBrapiPerfil(perfil=_perfil(), pares=None)
+    servico = MarketService(brapi_client=brapi, yfinance_client=FakeYFinance())
+
+    perfil, avisos = servico.obter_perfil("WEGE3")
+
+    assert perfil.pares is None
+    assert len(avisos) == 1
+    assert avisos[0].causa == "sem_pares"
+    assert avisos[0].retryable is False
+
+
+def test_obter_perfil_normaliza_ticker_antes_da_brapi():
+    brapi = FakeBrapiPerfil(perfil=_perfil(), pares=_pares())
+    servico = MarketService(brapi_client=brapi, yfinance_client=FakeYFinance())
+
+    servico.obter_perfil("wege3.sa")
+
+    assert brapi.chamadas == [("buscar_perfil", "WEGE3"), ("buscar_pares", "WEGE3")]
+
+
+def test_obter_perfil_sem_resultado_da_brapi_vira_ticker_nao_encontrado():
+    brapi = FakeBrapiPerfil(perfil=None)
+    servico = MarketService(brapi_client=brapi, yfinance_client=FakeYFinance())
+
+    with pytest.raises(TickerNaoEncontradoError):
+        servico.obter_perfil("XYZW3")
+
+
+def test_obter_perfil_com_ticker_vazio_e_parametro_invalido():
+    servico = MarketService(brapi_client=FakeBrapiPerfil(), yfinance_client=FakeYFinance())
+
+    with pytest.raises(ParametroInvalidoError):
+        servico.obter_perfil("  .SA ")
+
+
+def _trimestres_prejuizo_e_queda():
+    return HistoricoTrimestral(
+        ticker="PETR4",
+        moeda="BRL",
+        trimestres=[
+            TrimestreLucro(data_fim=date(2026, 9, 30), lucro_liquido=-15.0),
+            TrimestreLucro(data_fim=date(2025, 9, 30), lucro_liquido=100.0),
+        ],
+        fonte="YFinance",
+    )
+
+
+def test_detectar_anomalias_traz_um_detalhe_por_sinal():
+    trimestral = _trimestres_prejuizo_e_queda()
+    yf = FakeYFinance(cotacao=_cotacao(variacao=0.5), indicadores=_indicadores(pl=10.0, lpa=4.0, roe=15.0),
+                      trimestral=trimestral)
+
+    resultado = _servico(brapi=FakeBrapi(cotacao=_cotacao(variacao=0.5)), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert resultado.sinais == ["prejuizo", "queda_lucro"]
+    assert [(d.tipo, d.descricao) for d in resultado.detalhes] == sinais_trimestrais(trimestral.trimestres)
+    assert [d.tipo for d in resultado.detalhes] == resultado.sinais
+    assert resultado.descricao == "; ".join(d.descricao for d in resultado.detalhes)
+
+
+def test_detalhes_de_variacao_pl_e_roe_trazem_o_texto_da_descricao():
+    yf = FakeYFinance(cotacao=_cotacao(variacao=6.0), indicadores=_indicadores(pl=-3.0, lpa=None, roe=-5.0))
+
+    resultado = _servico(brapi=FakeBrapi(cotacao=_cotacao(variacao=6.0)), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert [d.tipo for d in resultado.detalhes] == ["variacao_dia", "pl_negativo", "roe_negativo"]
+    assert resultado.descricao == "; ".join(d.descricao for d in resultado.detalhes)
+    assert "6.00%" in resultado.detalhes[0].descricao

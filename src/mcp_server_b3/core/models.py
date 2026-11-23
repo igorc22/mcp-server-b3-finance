@@ -18,6 +18,33 @@ class Cotacao(BaseModel):
     atualizado_em: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class ParDoSetor(BaseModel):
+    """Uma empresa da lista do setor, com o papel inteiro e o valor de mercado."""
+    ticker: str = Field(description="Papel inteiro da empresa (ex: WEGE3)")
+    nome: str = Field(description="Nome da empresa na lista da Brapi")
+    valor_mercado: float | None = Field(default=None, description="Valor de mercado em R$")
+
+
+class ParesDoSetor(BaseModel):
+    """Os maiores do setor por valor de mercado e a posição da empresa consultada. Uma linha por empresa."""
+    setor: str = Field(description="Nome do setor na lista da Brapi, em inglês (ex: Producer Manufacturing)")
+    posicao: int | None = Field(default=None, description="Posição da empresa, 1 = maior valor de mercado; None se ela não está na lista")
+    total: int = Field(description="Quantas empresas o setor tem na lista")
+    pares: list[ParDoSetor] = Field(description="Os maiores do setor, do maior para o menor")
+
+
+class PerfilEmpresa(BaseModel):
+    """Cadastro e porte da empresa, com os maiores do setor. Campo que a Brapi não trouxe fica None."""
+    ticker: str
+    nome: str | None = Field(default=None, description="Nome da empresa (long_name da Brapi)")
+    setor: str | None = Field(default=None, description="Setor da B3 em português (ex: Bens Industriais)")
+    subsetor: str | None = Field(default=None, description="Subsetor da B3 em português (ex: Máquinas e Equipamentos)")
+    valor_mercado: float | None = Field(default=None, description="Valor de mercado em R$")
+    sumario: str | None = Field(default=None, description="Descrição do negócio")
+    pares: ParesDoSetor | None = Field(default=None, description="Maiores do setor e posição da empresa; None se a lista não veio")
+    fonte: str = Field(description="Fonte dos dados (ex: Brapi)")
+
+
 class IndicadoresFundamentalistas(BaseModel):
     """Múltiplos e indicadores de rentabilidade. Campo que a fonte não trouxe fica None."""
     ticker: str
@@ -33,9 +60,10 @@ class IndicadoresFundamentalistas(BaseModel):
 
 
 class TrimestreLucro(BaseModel):
-    """Lucro líquido e receita de um trimestre. Valor que a fonte não trouxe fica None."""
+    """Lucro líquido, lucro bruto e receita de um trimestre. Valor que a fonte não trouxe fica None."""
     data_fim: date = Field(description="Data de fechamento do trimestre")
     lucro_liquido: float | None = Field(default=None, description="Lucro líquido do trimestre, na moeda do histórico")
+    lucro_bruto: float | None = Field(default=None, description="Lucro bruto do trimestre (receita menos custo dos produtos ou serviços), na moeda do histórico")
     receita: float | None = Field(default=None, description="Receita total do trimestre, na moeda do histórico")
 
 
@@ -103,6 +131,12 @@ class NoticiaFinanceira(BaseModel):
     publicado_em: str | None = None
 
 
+class SinalDetalhe(BaseModel):
+    """Uma regra de anomalia que disparou: o tipo (o mesmo de `sinais`) e o texto que a descreve."""
+    tipo: str = Field(description="Tipo da regra, como variacao_dia, prejuizo ou queda_lucro")
+    descricao: str = Field(description="Texto da regra, com os números que a fizeram disparar")
+
+
 class ResultadoAnomalia(BaseModel):
     """Saída do detector de anomalias: se achou algo, o texto, a severidade e as fontes que ficaram de fora."""
     ticker: str
@@ -110,6 +144,7 @@ class ResultadoAnomalia(BaseModel):
     descricao: str
     severidade: str = Field(description="baixa, media ou alta")
     sinais: list[str] = Field(default_factory=list, description="Tipos das regras que dispararam")
+    detalhes: list[SinalDetalhe] = Field(default_factory=list, description="Uma entrada por sinal, na mesma ordem de sinais")
     metricas_avaliadas: list[str] = Field(default_factory=list)
     avisos: list[Aviso] = Field(default_factory=list, description="Fontes que falharam e não entraram na análise")
 
@@ -127,3 +162,17 @@ class MetricasRisco(BaseModel):
     beta: float | None = Field(default=None, description="Sensibilidade da ação ao benchmark")
     alpha_anual_pct: float | None = Field(default=None, description="Retorno anual acima do esperado pelo CAPM, em %; None sem Selic")
     fonte: str = Field(description="Fontes dos dados (ex: YFinance)")
+
+
+class ResultadoWeb(BaseModel):
+    """Uma página da busca na web: título, trecho cortado, domínio sem www e link."""
+    titulo: str = Field(description="Título da página")
+    trecho: str = Field(description="Trecho do conteúdo da página, cortado em 400 caracteres")
+    dominio: str = Field(description="Domínio da página sem www (ex: valor.globo.com)")
+    url: str = Field(description="Endereço completo da página")
+
+
+class ResultadoBusca(BaseModel):
+    """Resposta curta da busca, quando o provedor a devolve, e as páginas encontradas."""
+    resposta: str | None = Field(default=None, description="Resposta curta do provedor; None quando ele não devolveu uma")
+    resultados: list[ResultadoWeb] = Field(default_factory=list, description="Páginas encontradas, da mais relevante para a menos")
