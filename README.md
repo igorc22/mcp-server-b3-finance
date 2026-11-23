@@ -53,7 +53,7 @@ Quando aparecem os avisos:
 - `get_economic_indicators`, sem `indicador`: uma série que falha vira aviso, e as outras saem em `dados`. Com `indicador`, a falha vira erro, porque não há outra série para completar a resposta.
 - `search_financial_news`: uma fonte que falha vira aviso, se a outra responde. Se nenhuma responde, a tool dá erro.
 - `get_risk_metrics`: se a Selic não vem, o aviso aponta a fonte (Banco Central) e a causa, e Sharpe, Sortino e alpha ficam `null`. Os outros campos saem normalmente.
-- `detect_stock_anomalies`: traz o campo `avisos` no próprio resultado, com as fontes de lucro trimestral e de Piotroski que falharam. As regras que dependiam delas ficam de fora. Falha na cotação ou nos múltiplos continua sendo erro.
+- `detect_stock_anomalies`: traz o campo `avisos` no próprio resultado, com as fontes que falharam (cotação, múltiplos, lucro trimestral e demonstrativos). Cada regra que dependia de uma fonte que falhou fica de fora: a variação do dia depende da cotação, e P/L e ROE, dos múltiplos. A tool só dá erro, com o da cotação, quando nada pôde ser avaliado.
 - `get_company_profile`: se a lista dos maiores do setor falha, o perfil sai com `pares` `null` e um aviso com a causa. Se a Brapi não tem lista para o setor, o aviso traz `causa` `sem_pares`. Sem `BRAPI_TOKEN`, não há perfil e a tool dá erro `sem_configuracao`, sem aviso.
 - `search_web`: a busca tem uma fonte só, então a falha vira erro e `avisos` vem sempre vazio. Sem `TAVILY_API_KEY`, o erro é `sem_configuracao`.
 

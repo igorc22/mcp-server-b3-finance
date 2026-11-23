@@ -46,10 +46,11 @@ class FakeBrapi:
 
 class FakeYFinance:
     def __init__(self, cotacao=None, erro_cotacao=None, indicadores=None, historico=None, trimestral=None,
-                 demonstrativos=None, erro_trimestral=None, erro_demonstrativos=None):
+                 demonstrativos=None, erro_trimestral=None, erro_demonstrativos=None, erro_indicadores=None):
         self.cotacao = cotacao
         self.erro_cotacao = erro_cotacao
         self.indicadores = indicadores
+        self.erro_indicadores = erro_indicadores
         self.historico = historico
         self.trimestral = trimestral
         self.demonstrativos = demonstrativos
@@ -77,6 +78,8 @@ class FakeYFinance:
 
     def buscar_indicadores(self, ticker):
         self.chamadas.append(("buscar_indicadores", ticker))
+        if self.erro_indicadores:
+            raise self.erro_indicadores
         return self.indicadores
 
     def buscar_historico(self, ticker, periodo="1mo"):
@@ -403,6 +406,89 @@ def test_trimestral_e_demonstrativos_com_falha_geram_dois_avisos():
 
     assert resultado.sinais == []
     assert len(resultado.avisos) == 2
+
+
+def test_cotacao_falhando_mantem_o_prejuizo_do_trimestre_e_vira_aviso():
+    erro_brapi = FonteIndisponivelError("Brapi", causa="timeout", retryable=True)
+    erro_yf = FonteIndisponivelError("yfinance", causa="http_5xx", retryable=True)
+    yf = FakeYFinance(erro_cotacao=erro_yf, indicadores=_indicadores(pl=10.0, lpa=4.0, roe=15.0),
+                      trimestral=_trimestres_com_prejuizo_no_ultimo())
+
+    resultado = _servico(brapi=FakeBrapi(erro=erro_brapi), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert resultado.possui_anomalia is True
+    assert resultado.sinais == ["prejuizo"]
+    assert len(resultado.avisos) == 1
+    assert resultado.avisos[0].fonte == "Brapi e yfinance"
+    assert resultado.avisos[0].retryable is True
+    assert "variacao_dia_pct" not in resultado.metricas_avaliadas
+    assert "lucro_trimestral" in resultado.metricas_avaliadas
+
+
+def test_multiplos_falhando_mantem_o_prejuizo_e_a_variacao_do_dia():
+    erro = FonteIndisponivelError("yfinance", causa="timeout", retryable=True)
+    yf = FakeYFinance(cotacao=_cotacao(variacao=6.0), erro_indicadores=erro,
+                      trimestral=_trimestres_com_prejuizo_no_ultimo())
+
+    resultado = _servico(brapi=FakeBrapi(cotacao=_cotacao(variacao=6.0)), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert resultado.possui_anomalia is True
+    assert resultado.sinais == ["variacao_dia", "prejuizo"]
+    assert resultado.severidade == "alta"
+    assert [aviso.causa for aviso in resultado.avisos] == ["timeout"]
+    assert resultado.metricas_avaliadas == ["variacao_dia_pct", "lucro_trimestral"]
+
+
+def test_multiplos_falhando_nao_acusa_pl_nem_roe():
+    erro = FonteIndisponivelError("yfinance", causa="timeout", retryable=True)
+    yf = FakeYFinance(cotacao=_cotacao(variacao=0.5), erro_indicadores=erro, trimestral=_trimestres_sem_sinais())
+
+    resultado = _servico(brapi=FakeBrapi(cotacao=_cotacao(variacao=0.5)), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert resultado.possui_anomalia is False
+    assert "pl_negativo" not in resultado.sinais
+    assert "roe_negativo" not in resultado.sinais
+    assert "preco_sobre_lucro" not in resultado.metricas_avaliadas
+    assert "roe_pct" not in resultado.metricas_avaliadas
+
+
+def test_tudo_falhando_levanta_o_erro_da_cotacao_como_hoje():
+    erro_brapi = FonteIndisponivelError("Brapi", causa="timeout", retryable=True)
+    erro_yf = FonteIndisponivelError("yfinance", causa="http_5xx", retryable=True)
+    erro_fonte = FonteIndisponivelError("yfinance", causa="timeout", retryable=True)
+    yf = FakeYFinance(erro_cotacao=erro_yf, erro_indicadores=erro_fonte, erro_trimestral=erro_fonte,
+                      erro_demonstrativos=erro_fonte)
+
+    with pytest.raises(FonteIndisponivelError) as info:
+        _servico(brapi=FakeBrapi(erro=erro_brapi), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert info.value.fonte == "Brapi e yfinance"
+    assert info.value.retryable is True
+
+
+def test_cotacao_e_multiplos_falhando_sem_trimestral_nem_demonstrativos_levanta_o_erro_da_cotacao():
+    erro_brapi = FonteIndisponivelError("Brapi", causa="timeout", retryable=True)
+    erro_yf = FonteIndisponivelError("yfinance", causa="http_5xx", retryable=True)
+    erro_fonte = FonteIndisponivelError("yfinance", causa="timeout", retryable=True)
+    yf = FakeYFinance(erro_cotacao=erro_yf, erro_indicadores=erro_fonte, trimestral=None,
+                      erro_demonstrativos=erro_fonte)
+
+    with pytest.raises(FonteIndisponivelError) as info:
+        _servico(brapi=FakeBrapi(erro=erro_brapi), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert info.value.fonte == "Brapi e yfinance"
+
+
+def test_com_todas_as_fontes_respondendo_nao_ha_aviso_e_todas_as_regras_entram():
+    yf = FakeYFinance(cotacao=_cotacao(variacao=0.5), indicadores=_indicadores(pl=10.0, lpa=4.0, roe=15.0),
+                      trimestral=_trimestres_sem_sinais(), demonstrativos=_demonstrativos_saudaveis())
+
+    resultado = _servico(brapi=FakeBrapi(cotacao=_cotacao(variacao=0.5)), yfinance=yf).detectar_anomalias("PETR4")
+
+    assert resultado.avisos == []
+    assert resultado.metricas_avaliadas == [
+        "variacao_dia_pct", "preco_sobre_lucro", "roe_pct", "lucro_trimestral", "piotroski",
+    ]
 
 
 def _demonstrativos_de_banco_parcial():

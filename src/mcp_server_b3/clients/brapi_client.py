@@ -92,7 +92,8 @@ class BrapiClient:
             resposta = client.quote.retrieve(tickers=ticker, modules="summaryProfile")
         except Exception as exc:
             if e_nao_encontrado(exc):
-                # fora do try: o raise não cairia no except acima e viraria FonteIndisponivelError
+                # o raise fica dentro do except, e um except não captura o que a própria cláusula levanta:
+                # a TickerNaoEncontradoError sai direto daqui, sem passar pelo falha_de_fonte logo abaixo
                 raise self._ticker_nao_encontrado(ticker) from exc
             raise falha_de_fonte("Brapi", "buscar_perfil", exc, ticker=ticker) from exc
 
