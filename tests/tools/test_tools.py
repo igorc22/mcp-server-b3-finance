@@ -11,6 +11,7 @@ from mcp_server_b3.core.models import (
     MetricasRisco,
     NoticiaFinanceira,
     PerfilEmpresa,
+    TaxaDiaria,
 )
 from mcp_server_b3.server import create_server
 from mcp_server_b3.tools.macro_tools import register_macro_tools
@@ -27,7 +28,7 @@ class ServiceFalso:
         raise ParametroInvalidoError("periodo", "use 5d, 1mo, 3mo, 6mo, 1y, 2y ou 5y")
 
 
-def test_create_server_registra_as_11_tools():
+def test_create_server_registra_as_12_tools():
     nomes = {t.name for t in asyncio.run(create_server().list_tools())}
     assert nomes == {
         "get_stock_quote",
@@ -38,6 +39,7 @@ def test_create_server_registra_as_11_tools():
         "get_piotroski_score",
         "detect_stock_anomalies",
         "get_economic_indicators",
+        "get_cdi_history",
         "search_financial_news",
         "get_risk_metrics",
         "search_web",
@@ -93,6 +95,9 @@ class MacroServiceFalso:
 
     def obter_indicador(self, nome):
         return SELIC
+
+    def obter_cdi_diario(self, periodo):
+        return [TaxaDiaria(data="2026-12-08", taxa_dia_pct=0.05)]
 
 
 def _corpo_da_tool(mcp, nome, argumentos):
@@ -162,3 +167,12 @@ def test_metricas_de_risco_devolvem_dados_e_avisos():
     assert corpo["dados"]["ticker"] == "PETR4"
     assert corpo["dados"]["sharpe"] is None
     assert corpo["avisos"][0]["fonte"] == "Banco Central (SGS)"
+
+
+def test_cdi_history_devolve_dados_e_avisos():
+    mcp = FastMCP("t")
+    register_macro_tools(mcp, MacroServiceFalso())
+
+    corpo = _corpo_da_tool(mcp, "get_cdi_history", {"periodo": "1y"})
+
+    assert corpo == {"dados": [{"data": "2026-12-08", "taxa_dia_pct": 0.05}], "avisos": []}

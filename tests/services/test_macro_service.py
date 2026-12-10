@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 
 from mcp_server_b3.core.exceptions import FonteIndisponivelError, ParametroInvalidoError
@@ -58,3 +60,29 @@ def test_taxas_principais_com_serie_caida_devolve_aviso_com_a_serie():
     assert avisos[0].causa == "timeout"
     assert avisos[0].retryable is True
     assert "SELIC" in avisos[0].detalhe
+
+
+class FakeBCBCDI:
+    def __init__(self):
+        self.janela = None
+
+    def consultar_cdi_diario(self, inicio, fim):
+        self.janela = (inicio, fim)
+        return []
+
+
+def test_cdi_diario_calcula_a_janela_do_periodo():
+    fake = FakeBCBCDI()
+
+    MacroService(bcb_client=fake).obter_cdi_diario("1y", hoje=date(2026, 12, 9))
+
+    inicio, fim = fake.janela
+    assert inicio == date(2025, 12, 8)
+    assert fim == date(2026, 12, 9)
+
+
+def test_cdi_diario_com_periodo_invalido():
+    with pytest.raises(ParametroInvalidoError) as info:
+        MacroService(bcb_client=FakeBCBCDI()).obter_cdi_diario("2w")
+
+    assert "1y" in str(info.value)

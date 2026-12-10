@@ -18,6 +18,7 @@ TOOLS_ESPERADAS = {
     "get_piotroski_score",
     "detect_stock_anomalies",
     "get_economic_indicators",
+    "get_cdi_history",
     "search_financial_news",
     "get_risk_metrics",
     "get_company_profile",
@@ -40,8 +41,8 @@ def test_ticker_inexistente_traz_nao_encontrado():
     assert "não encontrado" in str(TickerNaoEncontradoError("ABCD3"))
 
 
-def test_servidor_registra_as_11_tools():
-    """Confere que o servidor expõe as 11 tools (9 da primeira versão, mais get_company_profile e search_web). O pipeline chama as tools pelo nome, então um nome trocado quebra o cliente. Usa o mesmo caminho do make check."""
+def test_servidor_registra_as_12_tools():
+    """Confere que o servidor expõe as 12 tools (9 da primeira versão, mais get_company_profile, search_web e get_cdi_history). O pipeline chama as tools pelo nome, então um nome trocado quebra o cliente. Usa o mesmo caminho do make check."""
     nomes = {t.name for t in asyncio.run(create_server().list_tools())}
     assert nomes == TOOLS_ESPERADAS
 
