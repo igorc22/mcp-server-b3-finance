@@ -43,7 +43,7 @@ def register_market_tools(mcp: FastMCP, service: MarketService) -> None:
     def get_historical_prices(ticker: str, periodo: str = "1mo") -> list[dict[str, Any]]:
         """Histórico diário de preço (abertura, máxima, mínima, fechamento) e volume.
 
-        Períodos aceitos: 5d, 1mo, 3mo, 6mo, 1y, 2y, 5y.
+        Períodos aceitos: 5d, 1mo, 3mo, 6mo, 1y, 2y, 5y. Para o índice Ibovespa, use IBOV (ou ^BVSP).
         """
         return service.obter_historico(ticker, periodo=periodo)
 

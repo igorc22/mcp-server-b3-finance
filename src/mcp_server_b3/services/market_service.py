@@ -28,6 +28,9 @@ from mcp_server_b3.core.models import (
 from mcp_server_b3.core.piotroski import calcular_piotroski
 
 PERIODOS_VALIDOS = ("5d", "1mo", "3mo", "6mo", "1y", "2y", "5y")
+# sanitizar_ticker tira o ^, então o índice precisa de atalho para chegar ao yfinance como ^BVSP
+INDICE_IBOV = "^BVSP"
+APELIDOS_DO_IBOV = ("IBOV", "^BVSP")
 ORDEM_SEVERIDADE = {"baixa": 0, "media": 1, "alta": 2}
 SEVERIDADE_POR_SINAL = {"prejuizo": "alta", "queda_lucro": "media", "piotroski_fraco": "media"}
 
@@ -118,7 +121,10 @@ class MarketService:
 
     def obter_historico(self, ticker: str, periodo: str = "1mo") -> list[dict[str, Any]]:
         """Fechamento e volume diários do período."""
-        s_ticker = self._validar_ticker(ticker)
+        if ticker and ticker.strip().upper() in APELIDOS_DO_IBOV:
+            s_ticker = INDICE_IBOV
+        else:
+            s_ticker = self._validar_ticker(ticker)
         if periodo not in PERIODOS_VALIDOS:
             raise ParametroInvalidoError("periodo", f"use um destes: {', '.join(PERIODOS_VALIDOS)}")
         historico = self.yfinance.buscar_historico(s_ticker, periodo=periodo)
