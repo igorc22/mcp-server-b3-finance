@@ -160,6 +160,22 @@ def test_historico_com_periodo_valido_passa_para_o_yfinance():
     assert yf.chamadas == [("buscar_historico", "PETR4", "1mo")]
 
 
+def test_historico_do_ibov_usa_o_simbolo_do_indice():
+    historico = [{"data": "2026-12-01", "fechamento": 1.0, "volume": 1}]
+    yf = FakeYFinance(historico=historico)
+    servico = _servico(yfinance=yf)
+
+    assert servico.obter_historico("ibov", periodo="1y") == historico
+    assert servico.obter_historico(" ^BVSP ", periodo="1y") == historico
+    assert yf.chamadas == [("buscar_historico", "^BVSP", "1y"), ("buscar_historico", "^BVSP", "1y")]
+
+
+def test_historico_de_acao_continua_sanitizado():
+    yf = FakeYFinance(historico=[{"data": "2026-12-01", "fechamento": 1.0, "volume": 1}])
+    _servico(yfinance=yf).obter_historico("petr4.sa", periodo="1mo")
+    assert yf.chamadas == [("buscar_historico", "PETR4", "1mo")]
+
+
 def test_lpa_consistente_com_pl_e_mantido():
     yf = FakeYFinance(cotacao=_cotacao(preco=40.0), indicadores=_indicadores(pl=10.0, lpa=4.0))
     assert _servico(yfinance=yf).obter_indicadores("PETR4").lucro_por_acao == 4.0

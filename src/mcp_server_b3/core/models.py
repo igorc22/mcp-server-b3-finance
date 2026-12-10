@@ -109,6 +109,12 @@ class IndicadorMacro(BaseModel):
     data_referencia: str = Field(description="Data da última observação oficial")
 
 
+class TaxaDiaria(BaseModel):
+    """Taxa do CDI de um dia útil, como publicada pelo Banco Central."""
+    data: str = Field(description="Dia útil, no formato AAAA-MM-DD")
+    taxa_dia_pct: float = Field(description="Taxa do CDI no dia, em % ao dia")
+
+
 class Aviso(BaseModel):
     """Fonte ou série que ficou de fora da resposta, com o motivo."""
     fonte: str = Field(description="Fonte que falhou (ex: Banco Central (SGS))")

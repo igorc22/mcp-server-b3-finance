@@ -2,7 +2,7 @@
 
 Servidor MCP (Model Context Protocol) que entrega dados da B3 e do Banco Central para qualquer cliente compatível com MCP, como o Claude Desktop, o Cursor ou um agente seu: cotação, múltiplos, histórico de preços, lucro trimestral, Piotroski, métricas de risco, SELIC, CDI, IPCA, PTAX, sinais de anomalia e notícias. É a versão em servidor das tools do [pipeline de inteligência financeira](../pipeline-inteligencia-financeira-b3), para outros agentes usarem as mesmas ferramentas sem passar pelo grafo.
 
-O servidor tem 11 tools e fala por HTTP (`streamable-http`), com o stdio como alternativa. Ele também é publicado no gateway LiteLLM (ver [Pelo LiteLLM](#pelo-litellm)). O que ainda falta está em [Próximos passos](#próximos-passos).
+O servidor tem 12 tools e fala por HTTP (`streamable-http`), com o stdio como alternativa. Ele também é publicado no gateway LiteLLM (ver [Pelo LiteLLM](#pelo-litellm)). O que ainda falta está em [Próximos passos](#próximos-passos).
 
 ## O que ele faz
 
@@ -13,7 +13,7 @@ Cada tool devolve um dicionário (ou uma lista deles) validado por modelos Pydan
 - Reconciliação: se o preço dividido pelo LPA diverge mais de 10% do P/L, o serviço descarta o LPA, para não entregar dois números que se contradizem.
 - Balanços: lucro líquido, lucro bruto e receita dos 8 trimestres mais recentes, e a nota Piotroski calculada sobre os demonstrativos anuais, ambos pelo yfinance.
 - Risco: Sharpe, Sortino, drawdown máximo, VaR 95% diário, beta e alpha no último ano, contra o IBOV, com a Selic do Banco Central como taxa livre de risco.
-- Macro e notícias: SELIC, CDI, IPCA de 12 meses e dólar PTAX direto da API SGS do Banco Central, sem chave. Notícias pela Tavily, com a NewsAPI de reserva. Para perguntas abertas, como o motivo de uma queda no lucro, a `search_web` pesquisa na Tavily e devolve uma resposta curta com as páginas.
+- Macro e notícias: SELIC, CDI, IPCA de 12 meses e dólar PTAX direto da API SGS do Banco Central, sem chave, e a série diária do CDI para quem precisa do acumulado de um período. Notícias pela Tavily, com a NewsAPI de reserva. Para perguntas abertas, como o motivo de uma queda no lucro, a `search_web` pesquisa na Tavily e devolve uma resposta curta com as páginas.
 
 A detecção de anomalia junta seis regras com limites fixos no código: variação do dia de 5% ou mais (média até 10%, alta a partir daí), P/L negativo (alta), ROE negativo (média), prejuízo no último trimestre (alta), queda de mais de 30% no lucro do trimestre contra o mesmo do ano anterior (média) e Piotroski de 0 a 3 com os nove critérios avaliados (média). O resultado traz a descrição, a severidade, os sinais que dispararam com o texto de cada um em `detalhes`, as métricas avaliadas e os avisos.
 
@@ -24,16 +24,19 @@ A detecção de anomalia junta seis regras com limites fixos no código: variaç
 | `get_stock_quote` | Cotação atual, variação no dia, faixa de 52 semanas e volume. | Brapi, com yfinance de reserva |
 | `get_company_profile` | Nome, setor e subsetor da B3, valor de mercado, sumário do negócio e os maiores do setor com a posição da empresa. Ticker inexistente vira erro com sugestão. Devolve `dados` e `avisos`. | Brapi |
 | `get_fundamental_data` | P/L, P/VP, ROE, DY, LPA, EV/EBITDA, margem líquida e dívida líquida/EBITDA. | yfinance |
-| `get_historical_prices` | Fechamento e volume diários. Períodos: `5d`, `1mo`, `3mo`, `6mo`, `1y`, `2y`, `5y`. | yfinance |
+| `get_historical_prices` | Fechamento e volume diários, de uma ação ou do Ibovespa (`IBOV` ou `^BVSP`). Períodos: `5d`, `1mo`, `3mo`, `6mo`, `1y`, `2y`, `5y`. | yfinance |
 | `get_quarterly_history` | Lucro líquido, lucro bruto e receita dos 8 trimestres mais recentes, do mais recente ao mais antigo, com a `moeda`. | yfinance |
 | `get_piotroski_score` | Nota de 0 a 9 pelos nove critérios de lucro, caixa, dívida, liquidez, diluição e margem bruta, com os critérios avaliados. | yfinance |
 | `get_economic_indicators` | SELIC, CDI, IPCA 12m e PTAX, todos ou só o que você pedir em `indicador`. Devolve `dados` e `avisos`. | Banco Central (SGS) |
+| `get_cdi_history` | Taxa diária do CDI em % ao dia, em cada dia útil do período, da mais antiga para a mais recente. Mesmos períodos do histórico de preços, `1y` por padrão. Devolve `dados` e `avisos`. | Banco Central (SGS, série 12) |
 | `get_risk_metrics` | Sharpe, Sortino, drawdown máximo, VaR 95% diário, beta e alpha no último ano. Devolve `dados` e `avisos`. | yfinance (IBOV, `^BVSP`) e Banco Central (Selic) |
 | `detect_stock_anomalies` | Se há anomalia, a severidade (`baixa`, `media` ou `alta`), os `sinais` que dispararam com o texto de cada um em `detalhes`, as `metricas_avaliadas` e os `avisos`. | Cálculo local, com yfinance |
 | `search_financial_news` | Título, resumo, URL, fonte e data das notícias sobre um ticker ou tema. Devolve `dados` e `avisos`. | Tavily, NewsAPI de reserva |
 | `search_web` | Pesquisa aberta na web para perguntas como "por que o lucro caiu no 3T26?": uma resposta curta (`resposta`, ou `null`) e as páginas com título, trecho, domínio e link (`resultados`). Devolve `dados` e `avisos`. | Tavily |
 
-Os tickers aceitam o código com ou sem `.SA` (`VALE3`, `TAEE11.SA`).
+Os tickers aceitam o código com ou sem `.SA` (`VALE3`, `TAEE11.SA`). O histórico de preços aceita também o Ibovespa, como `IBOV` ou `^BVSP`, e as outras tools não.
+
+O fechamento do histórico vem do yfinance já ajustado por proventos e desdobramentos, então o retorno calculado sobre ele inclui os dividendos.
 
 A dívida líquida/EBITDA é uma aproximação: a dívida total menos o caixa, dividida pelo EBITDA, com os três valores vindos do `info` do yfinance. Vem `null` quando falta algum dos campos, quando o EBITDA é zero ou negativo, e para empresas do setor Financial Services, como bancos e seguradoras, cuja dívida faz parte da operação.
 
@@ -56,6 +59,7 @@ Quando aparecem os avisos:
 - `detect_stock_anomalies`: traz o campo `avisos` no próprio resultado, com as fontes que falharam (cotação, múltiplos, lucro trimestral e demonstrativos). Cada regra que dependia de uma fonte que falhou fica de fora: a variação do dia depende da cotação, e P/L e ROE, dos múltiplos. A tool só dá erro, com o da cotação, quando nada pôde ser avaliado.
 - `get_company_profile`: se a lista dos maiores do setor falha, o perfil sai com `pares` `null` e um aviso com a causa. Se a Brapi não tem lista para o setor, o aviso traz `causa` `sem_pares`. Sem `BRAPI_TOKEN`, não há perfil e a tool dá erro `sem_configuracao`, sem aviso.
 - `search_web`: a busca tem uma fonte só, então a falha vira erro e `avisos` vem sempre vazio. Sem `TAVILY_API_KEY`, o erro é `sem_configuracao`.
+- `get_cdi_history`: também tem uma fonte só. Falha do Banco Central, ou período sem nenhum dia, vira erro, e `avisos` vem sempre vazio.
 
 ## Como rodar
 
@@ -75,7 +79,7 @@ make run            # HTTP em http://127.0.0.1:8000/mcp
 make run-stdio      # o mesmo servidor por stdio
 make test           # pytest -q, tudo mockado
 make lint           # ruff check em src e tests
-make check          # lista as 11 tools registradas, sem subir servidor
+make check          # lista as 12 tools registradas, sem subir servidor
 make inspector      # inspetor oficial do MCP, precisa de Node
 make docker-up      # docker compose up --build -d
 make docker-down
@@ -109,7 +113,7 @@ Para registrar, abra *MCP Servers* no painel, clique em *Add New MCP Server*, d�
 
 ![Aba MCP Tools do servidor b3_finance no LiteLLM, listando as 9 tools](docs/imagens/litellm-mcp-tools.png)
 
-A captura acima é de quando o servidor tinha 9 tools. Hoje são 11, com `get_company_profile` e `search_web`, e a aba mostra as que o gateway tiver registrado depois de atualizar a lista. A descrição de cada uma é a docstring da função, então é ela que o modelo lê para decidir qual chamar.
+A captura acima é de quando o servidor tinha 9 tools. Hoje são 12, com `get_company_profile`, `search_web` e `get_cdi_history`, e a aba mostra as que o gateway tiver registrado depois de atualizar a lista. A descrição de cada uma é a docstring da função, então é ela que o modelo lê para decidir qual chamar.
 
 ### Por stdio
 

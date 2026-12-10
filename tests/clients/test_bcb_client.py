@@ -188,3 +188,47 @@ def test_consulta_vai_ate_hoje_e_usa_a_observacao_mais_recente(monkeypatch):
     assert indicador.valor == 13.75
     assert f"dataFinal={date.today().strftime('%d/%m/%Y')}" in urls[0]
     assert "dataInicial=" in urls[0]
+
+
+def test_cdi_diario_converte_data_e_aceita_ponto_e_virgula(monkeypatch):
+    urls = []
+
+    def get(url, timeout):
+        urls.append(url)
+        return RespostaFake([
+            {"data": "05/12/2026", "valor": "0.050788"},
+            {"data": "08/12/2026", "valor": "0,050788"},
+            {"data": "09/12/2026", "valor": ""},
+        ])
+
+    _substituir_get(monkeypatch, get)
+
+    taxas = BCBClient().consultar_cdi_diario(date(2026, 12, 1), date(2026, 12, 9))
+
+    assert [t.data for t in taxas] == ["2026-12-05", "2026-12-08"]
+    assert [t.taxa_dia_pct for t in taxas] == [0.050788, 0.050788]
+    assert "bcdata.sgs.12/" in urls[0]
+    assert "dataInicial=01/12/2026" in urls[0]
+    assert "dataFinal=09/12/2026" in urls[0]
+
+
+def test_cdi_diario_vazio_vira_fonte_indisponivel(monkeypatch):
+    _substituir_get(monkeypatch, lambda url, timeout: RespostaFake([]))
+
+    with pytest.raises(FonteIndisponivelError) as info:
+        BCBClient().consultar_cdi_diario(date(2026, 12, 1), date(2026, 12, 9))
+
+    assert info.value.fonte == "Banco Central (SGS)"
+
+
+def test_cdi_diario_com_timeout_e_retryable(monkeypatch):
+    def get_com_timeout(url, timeout):
+        raise requests.exceptions.ReadTimeout("demorou")
+
+    _substituir_get(monkeypatch, get_com_timeout)
+
+    with pytest.raises(FonteIndisponivelError) as info:
+        BCBClient().consultar_cdi_diario(date(2026, 12, 1), date(2026, 12, 9))
+
+    assert info.value.causa == "timeout"
+    assert info.value.retryable is True
