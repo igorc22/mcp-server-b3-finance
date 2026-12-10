@@ -173,6 +173,14 @@ A série 432 do Banco Central, a Selic meta, é diária e vem preenchida até a 
 
 A falta de chave de notícias (`sem_configuracao`) gera uma linha `ERROR` como qualquer outra falha de fonte. Alguém precisa preencher o `.env`, e sem a linha o log ficaria calado justamente quando a busca inteira está desligada.
 
+## O IBOV e o CDI diário para quem calcula a carteira
+
+O orquestrador de carteira precisa comparar uma carteira inteira com o IBOV e com o CDI no último ano, e o servidor não entregava nenhum dos dois. O `get_historical_prices` recusava o `^BVSP` porque o `sanitizar_ticker` tira o `^` e sobrava `BVSP`, que o yfinance não conhece. A série do CDI que o servidor já lia, a 4389, é a taxa anualizada do dia, e acumular um ano a partir dela exige converter cada dia. A série 12 já vem em % ao dia, uma observação por dia útil, e o acumulado é só o produto de (1 + taxa/100).
+
+Mudar a regra do `sanitizar_ticker` mexeria nas outras dez tools de ação, então o atalho mora só no `obter_historico`: `IBOV` ou `^BVSP` viram `^BVSP` antes da limpeza. O CDI diário virou uma tool própria, `get_cdi_history`, em vez de um parâmetro novo em `get_economic_indicators`, porque uma devolve o último valor de quatro séries e a outra devolve uma série inteira. Ela segue o envelope `dados` e `avisos`, com `avisos` sempre vazio: a fonte é uma só, e a falha vira erro, como na `search_web`.
+
+A série 12 vem com ponto decimal (`"0.050788"`), e as outras séries do SGS vêm com vírgula (`"13,45"`). O client aceita os dois.
+
 ## O que ainda não resolvi
 
 - Os fechamentos do histórico vêm arredondados a 2 casas, e o cálculo de risco usa esses valores. A diferença deve ser pequena, mas não medi.
