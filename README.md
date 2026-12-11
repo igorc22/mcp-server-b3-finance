@@ -224,7 +224,7 @@ A suíte cobre clients, services, tools, logs, cálculos, anomalias, Piotroski, 
 
 ## Próximos passos
 
-- Autenticação no transporte HTTP (hoje ele só deve ficar no localhost ou atrás de um proxy, como o LiteLLM) e o pipeline consumindo este servidor
+- Autenticação no transporte HTTP (hoje ele só deve ficar no localhost ou atrás de um proxy, como o LiteLLM) e o pipeline original consumindo este servidor (o `pipeline-b3-mcp` e a carteira já consomem pelo gateway)
 
 ## Estrutura
 
