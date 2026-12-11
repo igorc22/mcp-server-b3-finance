@@ -111,9 +111,9 @@ O servidor está registrado no AI Gateway do LiteLLM com o nome `b3_finance`, e 
 
 Para registrar, abra *MCP Servers* no painel, clique em *Add New MCP Server*, dê o nome `b3_finance`, escolha o transporte HTTP e informe a URL `http://<host>:8000/mcp`. Se o LiteLLM roda num container, `localhost` aponta para o próprio container, então use o endereço em que o servidor está acessível para ele.
 
-![Aba MCP Tools do servidor b3_finance no LiteLLM, listando as 9 tools](docs/imagens/litellm-mcp-tools.png)
+![Aba MCP Tools do servidor b3_finance no LiteLLM, com as 12 tools disponíveis](docs/imagens/litellm-mcp-tools.png)
 
-A captura acima é de quando o servidor tinha 9 tools. Hoje são 12, com `get_company_profile`, `search_web` e `get_cdi_history`, e a aba mostra as que o gateway tiver registrado depois de atualizar a lista. A descrição de cada uma é a docstring da função, então é ela que o modelo lê para decidir qual chamar.
+A aba lista as 12 tools que o gateway registrou, a começar por `get_stock_quote` e `get_company_profile`. A descrição de cada uma é a docstring da função, então é ela que o modelo lê para decidir qual chamar.
 
 ### Por stdio
 
